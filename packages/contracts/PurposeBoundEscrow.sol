@@ -32,6 +32,23 @@ contract PurposeBoundEscrow {
         uint256 currentTrancheIndex;
     }
 
+    struct Tender {
+        uint256 tenderId;
+        string title;
+        string scopeHash; // IPFS/SHA-256 hash of tender document
+        address winningVendor;
+        uint256 allocatedCap;
+        uint256 releasedAmount;
+        bool isActive;
+    }
+
+    struct TenderTranche {
+        uint256 amountCap;
+        bool isReleased;
+        bool isFrozen;
+        bytes32 workProofHash; // Immutable on-chain hash of OCR/invoice forensic proof
+    }
+
     // Global cross-donor registry of used receipt semantic nullifiers
     // Maps: semanticNullifier => campaignId where it was first claimed
     mapping(bytes32 => uint256) public globalNullifierRegistry;
@@ -42,7 +59,42 @@ contract PurposeBoundEscrow {
     mapping(uint256 => Campaign) public campaigns;
     mapping(uint256 => Tranche[]) public campaignTranches;
 
+    // Tender storage
+    uint256 public tenderCount;
+    mapping(uint256 => Tender) public tenders;
+    uint256[] public tenderIds;
+
+    // Tender Tranche mapping: tenderId => trancheIndex => TenderTranche
+    mapping(uint256 => mapping(uint256 => TenderTranche)) public tenderTranches;
+
+    // Access control: Contract owner and authorized verifier oracle
+    address public owner;
+    address public verifier;
+
     // Events for Real-Time Auditor & Transparency Feeds
+    event TenderCreated(
+        uint256 indexed tenderId,
+        string title,
+        string scopeHash,
+        address indexed winningVendor,
+        uint256 allocatedCap,
+        uint256 timestamp
+    );
+
+    event TenderDisbursed(
+        uint256 indexed tenderId,
+        address indexed vendor,
+        uint256 amount,
+        uint256 timestamp
+    );
+
+    event TenderFunded(
+        uint256 indexed tenderId,
+        address indexed donor,
+        uint256 amount,
+        string rail,
+        uint256 timestamp
+    );
     event DonationLocked(
         uint256 indexed campaignId,
         address indexed donor,
@@ -89,6 +141,48 @@ contract PurposeBoundEscrow {
         address indexed caller,
         uint256 timestamp
     );
+
+    event TrancheAutoFrozen(
+        uint256 indexed tenderId,
+        uint256 indexed trancheIndex,
+        string reason
+    );
+
+    event TrancheVerifiedAndReleased(
+        uint256 indexed tenderId,
+        uint256 indexed trancheIndex,
+        bytes32 indexed workProofHash,
+        uint256 amount,
+        address vendor,
+        uint256 timestamp
+    );
+
+    event TrancheResolvedAndUnfrozen(
+        uint256 indexed tenderId,
+        uint256 indexed trancheIndex,
+        bytes32 indexed correctedProofHash,
+        uint256 correctedAmount,
+        address vendor,
+        uint256 timestamp
+    );
+
+    constructor() {
+        owner = msg.sender;
+        verifier = msg.sender;
+    }
+
+    modifier onlyVerifier() {
+        require(
+            msg.sender == verifier || msg.sender == owner || verifier == address(0),
+            "Caller is not authorized verifier"
+        );
+        _;
+    }
+
+    function setVerifier(address _newVerifier) external {
+        require(msg.sender == owner, "Only owner can set verifier");
+        verifier = _newVerifier;
+    }
 
     /**
      * @notice Donor locks funds with an immutable purpose earmark and standard 20/30/30/20 milestone tranches
@@ -282,5 +376,233 @@ contract PurposeBoundEscrow {
         c.freezeReason = "";
 
         emit EscrowUnfrozen(_campaignId, msg.sender, block.timestamp);
+    }
+
+    /**
+     * @notice Creates and binds a vendor tender contract on-chain
+     * @param _title Title or description of the procurement tender
+     * @param _scopeHash IPFS or SHA-256 hash of the tender scope specification
+     * @param _vendor Wallet address of the winning vendor
+     * @param _allocatedCap Maximum ETH cap allocated to this tender
+     */
+    function createTender(
+        string memory _title,
+        string memory _scopeHash,
+        address _vendor,
+        uint256 _allocatedCap
+    ) external returns (uint256) {
+        require(_vendor != address(0), "Invalid vendor address");
+        require(_allocatedCap > 0, "Cap must be > 0");
+
+        tenderCount++;
+        uint256 newTenderId = tenderCount;
+
+        tenders[newTenderId] = Tender({
+            tenderId: newTenderId,
+            title: _title,
+            scopeHash: _scopeHash,
+            winningVendor: _vendor,
+            allocatedCap: _allocatedCap,
+            releasedAmount: 0,
+            isActive: true
+        });
+
+        tenderIds.push(newTenderId);
+
+        emit TenderCreated(newTenderId, _title, _scopeHash, _vendor, _allocatedCap, block.timestamp);
+        return newTenderId;
+    }
+
+    /**
+     * @notice Fund a specific bound vendor tender contract directly on-chain
+     * @param _tenderId Target tender ID
+     * @param _rail Payment rail identifier (e.g. "CRYPTO", "UPI", "NEFT")
+     */
+    function fundTender(uint256 _tenderId, string calldata _rail) external payable {
+        require(msg.value > 0, "Funding amount must be > 0");
+        Tender storage t = tenders[_tenderId];
+        require(t.isActive, "Tender is not active");
+        require(t.releasedAmount + msg.value <= t.allocatedCap, "Amount exceeds tender remaining cap");
+
+        t.releasedAmount += msg.value;
+        if (t.releasedAmount >= t.allocatedCap) {
+            t.isActive = false;
+        }
+
+        emit TenderFunded(_tenderId, msg.sender, msg.value, _rail, block.timestamp);
+        emit TenderDisbursed(_tenderId, t.winningVendor, msg.value, block.timestamp);
+    }
+
+    /**
+     * @notice Returns all vendor tender contracts bound to the escrow
+     */
+    function getTenders() external view returns (Tender[] memory) {
+        Tender[] memory allTenders = new Tender[](tenderIds.length);
+        for (uint256 i = 0; i < tenderIds.length; i++) {
+            allTenders[i] = tenders[tenderIds[i]];
+        }
+        return allTenders;
+    }
+
+    /**
+     * @notice Returns full on-chain escrow summary
+     */
+    function getEscrowSummary() external view returns (
+        uint256 totalVaultBalance,
+        uint256 totalCampaigns,
+        uint256 totalTenders,
+        bool isAnyFrozen
+    ) {
+        totalVaultBalance = address(this).balance;
+        totalCampaigns = campaignCount;
+        totalTenders = tenderIds.length;
+
+        isAnyFrozen = false;
+        for (uint256 i = 1; i <= campaignCount; i++) {
+            if (campaigns[i].isFrozen) {
+                isAnyFrozen = true;
+                break;
+            }
+        }
+        return (totalVaultBalance, totalCampaigns, totalTenders, isAnyFrozen);
+    }
+
+    /**
+     * @notice Returns all tranches for a campaign in a single view call
+     */
+    function getCampaignTranches(uint256 _campaignId) external view returns (Tranche[] memory) {
+        return campaignTranches[_campaignId];
+    }
+
+    /**
+     * @notice Verifies OCR invoice proof hash and releases tranche funds directly to winning vendor.
+     * @dev Permanently anchors workProofHash on-chain. If invoicedAmount > amountCap, auto-freezes tranche.
+     * @param _tenderId Target tender identifier
+     * @param _trancheIndex Index of the milestone tranche (1-based or 0-based)
+     * @param _workProofHash Immutable bytes32 hash of OCR & invoice forensic verification
+     * @param _invoicedAmount Amount to disburse in wei
+     */
+    function verifyAndReleaseTranche(
+        uint256 _tenderId,
+        uint256 _trancheIndex,
+        bytes32 _workProofHash,
+        uint256 _invoicedAmount
+    ) external onlyVerifier {
+        Tender storage tender = tenders[_tenderId];
+        require(tender.winningVendor != address(0), "Tender does not exist");
+
+        TenderTranche storage tranche = tenderTranches[_tenderId][_trancheIndex];
+        require(!tranche.isReleased, "Tranche already released");
+        require(!tranche.isFrozen, "Tranche is FROZEN - Cannot release");
+
+        // If amountCap has not been explicitly configured, default to 25% of tender.allocatedCap
+        if (tranche.amountCap == 0) {
+            tranche.amountCap = tender.allocatedCap / 4;
+        }
+
+        // Circuit Breaker: If invoiced amount exceeds tranche cap, auto-freeze immediately
+        if (_invoicedAmount > tranche.amountCap) {
+            tranche.isFrozen = true;
+            emit TrancheAutoFrozen(_tenderId, _trancheIndex, "INVOICE_EXCEEDS_TRANCHE_CAP");
+            return;
+        }
+
+        // Anchor immutable proof hash and mark released
+        tranche.workProofHash = _workProofHash;
+        tranche.isReleased = true;
+        tender.releasedAmount += _invoicedAmount;
+
+        // Disburse funds directly to winning vendor if contract has sufficient balance
+        if (address(this).balance >= _invoicedAmount && _invoicedAmount > 0) {
+            (bool sent, ) = payable(tender.winningVendor).call{value: _invoicedAmount}("");
+            require(sent, "ETH transfer to vendor failed");
+        }
+
+        emit TrancheVerifiedAndReleased(
+            _tenderId,
+            _trancheIndex,
+            _workProofHash,
+            _invoicedAmount,
+            tender.winningVendor,
+            block.timestamp
+        );
+    }
+
+    /**
+     * @notice Allows an authorized verifier or auditor quorum to resolve an auto-frozen tranche resulting from
+     *         a clerical mistake, submitting corrected invoice proof within the milestone cap and unfreezing the tranche.
+     * @param _tenderId Target tender identifier
+     * @param _trancheIndex Index of the milestone tranche
+     * @param _correctedProofHash Immutable bytes32 hash of the revised/corrected OCR forensic verification
+     * @param _correctedAmount Revised disbursement amount in wei (must not exceed tranche.amountCap)
+     */
+    function resolveAndUnfreezeTranche(
+        uint256 _tenderId,
+        uint256 _trancheIndex,
+        bytes32 _correctedProofHash,
+        uint256 _correctedAmount
+    ) external onlyVerifier {
+        Tender storage tender = tenders[_tenderId];
+        require(tender.winningVendor != address(0), "Tender does not exist");
+
+        TenderTranche storage tranche = tenderTranches[_tenderId][_trancheIndex];
+        require(!tranche.isReleased, "Tranche already released");
+
+        if (tranche.amountCap == 0) {
+            tranche.amountCap = tender.allocatedCap / 4;
+        }
+
+        require(_correctedAmount <= tranche.amountCap, "Corrected amount still exceeds tranche cap");
+
+        // Unfreeze and permanently anchor the revised proof hash
+        tranche.isFrozen = false;
+        tranche.workProofHash = _correctedProofHash;
+        tranche.isReleased = true;
+        tender.releasedAmount += _correctedAmount;
+
+        // Disburse funds directly to winning vendor if contract has sufficient balance
+        if (address(this).balance >= _correctedAmount && _correctedAmount > 0) {
+            (bool sent, ) = payable(tender.winningVendor).call{value: _correctedAmount}("");
+            require(sent, "ETH transfer to vendor failed");
+        }
+
+        emit TrancheResolvedAndUnfrozen(
+            _tenderId,
+            _trancheIndex,
+            _correctedProofHash,
+            _correctedAmount,
+            tender.winningVendor,
+            block.timestamp
+        );
+    }
+
+    /**
+     * @notice Explicitly sets or configures a tender tranche cap
+     */
+    function configureTenderTranche(
+        uint256 _tenderId,
+        uint256 _trancheIndex,
+        uint256 _amountCap
+    ) external onlyVerifier {
+        TenderTranche storage tranche = tenderTranches[_tenderId][_trancheIndex];
+        require(!tranche.isReleased, "Cannot configure released tranche");
+        tranche.amountCap = _amountCap;
+    }
+
+    /**
+     * @notice Returns tender tranche details
+     */
+    function getTenderTranche(uint256 _tenderId, uint256 _trancheIndex) external view returns (
+        uint256 amountCap,
+        bool isReleased,
+        bool isFrozen,
+        bytes32 workProofHash
+    ) {
+        TenderTranche storage t = tenderTranches[_tenderId][_trancheIndex];
+        uint256 cap = t.amountCap;
+        if (cap == 0 && tenders[_tenderId].allocatedCap > 0) {
+            cap = tenders[_tenderId].allocatedCap / 4;
+        }
+        return (cap, t.isReleased, t.isFrozen, t.workProofHash);
     }
 }
