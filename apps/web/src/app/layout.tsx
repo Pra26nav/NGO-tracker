@@ -6,11 +6,11 @@ import { Web3Provider } from "@/context/web3-provider";
 import { LiveSyncBanner } from "@/components/LiveSyncBanner";
 
 export const metadata: Metadata = {
-  title: "The Black Hole Ledger v2.4 | Verifiable NGO Fund Flows — CASCADE '26",
+  title: "The Black Hole Ledger | Verifiable Philanthropic Escrow & Autonomous Forensic Compliance",
   description:
-    "CASCADE '26 Theme 4 PS 2 — Neo-Brutalist Adversarial Red-Team Stress-Test & Autonomous Escrow Auto-Freeze Engine. " +
-    "Powered by Semantic Nullifiers, ELA Pixel Forensics, Perceptual Hashing, and ZK Merkle Privacy Shield.",
-  keywords: ["NGO", "blockchain", "escrow", "forensics", "ELA", "nullifier", "merkle", "cascade26", "neo-brutalism"],
+    "Production-grade Philanthropic Escrow & Autonomous Forensic Compliance Engine. " +
+    "Powered by Purpose-Bound Smart Contracts, Semantic Nullifiers, ELA Pixel Forensics, and ZK Merkle Privacy Shield.",
+  keywords: ["NGO", "blockchain", "escrow", "forensics", "ELA", "nullifier", "merkle", "smart contracts", "neo-brutalism"],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
