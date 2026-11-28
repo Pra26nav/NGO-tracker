@@ -65,13 +65,13 @@ export function CanonicalFundGraph({
             {
               id: "node-donor",
               type: "DONATION",
-              label: "Donor Lock (50.0 ETH)",
-              source: "0x71C9414B8B67B543D75e3Ea2E59E50Eb147Eb901",
+              label: "Donor Lock (₹1,34,64,000)",
+              source: "Verified Escrow Contributor (HDFC •••• 4092)",
               timestamp: "2026-10-24 10:15:00 UTC",
-              chain: "Ethereum L1",
+              chain: "Polygon Amoy",
               transactionHash: "0x8a9f2c11d4e8b00192f3a1c55e67d89012b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7",
-              amount: 50.0,
-              asset: "ETH",
+              amount: 13464000.0,
+              asset: "INR",
               confidence: 1.0,
               provenance: 1.0,
               status: "CONFIRMED",
@@ -379,7 +379,7 @@ export function CanonicalFundGraph({
             <div className="mt-3 pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2 text-[11px]">
               <span className="text-slate-400">Transaction Hash:</span>
               <a
-                href={`https://sepolia.basescan.org/tx/${selectedNode.transactionHash}`}
+                href={`https://amoy.polygonscan.com/tx/${selectedNode.transactionHash}`}
                 target="_blank"
                 rel="noreferrer"
                 className="text-indigo-400 hover:text-indigo-300 flex items-center gap-1 truncate"
