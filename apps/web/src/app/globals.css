@@ -142,6 +142,79 @@ code, pre, .font-mono {
   background: #ffffff;
   border: 2px solid #000000;
   box-shadow: 4px 4px 0px 0px #000000;
+  transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ── Tactile Interactive FinTech Tokens & Motion ── */
+.card-tactile {
+  background: #ffffff;
+  border: 2px solid #000000;
+  box-shadow: 4px 4px 0px 0px #000000;
+  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card-tactile:hover {
+  transform: translateY(-2px);
+  box-shadow: 6px 6px 0px 0px #000000;
+}
+
+.card-tactile:active {
+  transform: translate(2px, 2px);
+  box-shadow: 2px 2px 0px 0px #000000;
+}
+
+.btn-tactile {
+  border: 2px solid #000000;
+  box-shadow: 3px 3px 0px 0px #000000;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.btn-tactile:hover {
+  transform: translateY(-1px);
+  box-shadow: 4px 4px 0px 0px #000000;
+}
+
+.btn-tactile:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0px 0px 0px 0px #000000;
+}
+
+/* ── Segmented Visual Progress Bar ── */
+.progress-segmented {
+  width: 100%;
+  height: 8px;
+  background-color: #f1f5f9;
+  border: 1.5px solid #000000;
+  border-radius: 9999px;
+  overflow: hidden;
+  display: flex;
+}
+
+/* ── Interactive Compact Hash Badge ── */
+.badge-hash {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid #000000;
+  border-radius: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 700;
+  background-color: #f8fafc;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.badge-hash:hover {
+  background-color: #ffe17c;
+  transform: translateY(-1px);
+  box-shadow: 2px 2px 0px 0px #000000;
+}
+
+.badge-hash:active {
+  transform: translate(1px, 1px);
+  box-shadow: 0px 0px 0px 0px #000000;
 }
 
 .card-brutal-lg {
