@@ -21,7 +21,7 @@ export interface LedgerTransaction {
   amountEth: number;
   amountUsd: number;
   amountInr: number;
-  rail: "CRYPTO" | "UPI" | "IN_KIND_LOGISTICS" | "VOLUNTEER_SERVICE";
+  rail: "CRYPTO" | "UPI" | "CARD" | "NET_BANKING" | "WIRE" | "BANK_TRANSFER" | "IN_KIND_LOGISTICS" | "VOLUNTEER_SERVICE";
   token: string;
   purpose: string;
   txHash: string;
@@ -114,8 +114,216 @@ export interface TrancheState {
   releasedAt?: string | null;
 }
 
+export interface TrancheProofRecord {
+  id: string;
+  tenderId: number;
+  trancheId: number;
+  stageName: string;
+  proofType: "PROGRESS_IMAGE" | "BILL_INVOICE" | "COMPOSITE";
+  fileName: string;
+  fileSizeBytes: number;
+  sha256Hash: string; // 0x... 32 bytes hex
+  billReference?: string;
+  claimedAmountInr: number;
+  claimedAmountEth: number;
+  vendorName: string;
+  timestamp: string;
+  status: "VERIFIED" | "REJECTED_DUPLICATE_MALPRACTICE";
+  rejectionReason?: string;
+  previewUrl?: string;
+}
+
+export interface MalpracticeAlert {
+  id: string;
+  tenderId: number;
+  trancheId: number;
+  attemptedHash: string;
+  attemptedBillRef?: string;
+  reusedFromTenderId: number;
+  reusedFromTrancheId: number;
+  originalFileName: string;
+  originalTimestamp: string;
+  blockedTimestamp: string;
+  reason: string;
+  claimedAmountInr: number;
+}
+
+export interface UsedProofHashMeta {
+  tenderId: number;
+  trancheId: number;
+  fileName: string;
+  timestamp: string;
+  billReference?: string;
+}
+
+export interface UsedBillRefMeta {
+  tenderId: number;
+  trancheId: number;
+  hash: string;
+  timestamp: string;
+}
+
+export const DEFAULT_TRANCHE_PROOFS: TrancheProofRecord[] = [
+  {
+    id: "PRF-INIT-001",
+    tenderId: 4,
+    trancheId: 1,
+    stageName: "Tranche 1: Mobilization & Hydrogeological Survey",
+    proofType: "PROGRESS_IMAGE",
+    fileName: "GSDA_Borehole_Resistivity_Tomography_Scan.png",
+    fileSizeBytes: 2451000,
+    sha256Hash: "0x7f9a88c2419a4e21b8f0471c9d648210375a004b901a8df9e874100c82fb1294",
+    billReference: "INV-2024-GSDA-001",
+    claimedAmountInr: 2692800,
+    claimedAmountEth: 10.0,
+    vendorName: "Vidarbha Geological & Drilling Consultancy (GSTIN-27VWW001Z)",
+    timestamp: "2024-03-14 10:45:22 UTC",
+    status: "VERIFIED",
+  },
+  {
+    id: "PRF-INIT-002",
+    tenderId: 4,
+    trancheId: 1,
+    stageName: "Tranche 1: Mobilization & Heavy Casing Delivery",
+    proofType: "BILL_INVOICE",
+    fileName: "Heavy_Casing_Delivery_Ultrasonic_Log.pdf",
+    fileSizeBytes: 1845000,
+    sha256Hash: "0x4c2b9187e248b9a103c8091da316499820f171ea7e411b089c2fa7419e5d6290",
+    billReference: "INV-MH-CASING-8821",
+    claimedAmountInr: 2692800,
+    claimedAmountEth: 10.0,
+    vendorName: "Vidarbha Geological & Drilling Consultancy (GSTIN-27VWW001Z)",
+    timestamp: "2024-03-16 14:12:08 UTC",
+    status: "VERIFIED",
+  },
+];
+
+export const DEFAULT_USED_PROOF_HASHES: Record<string, UsedProofHashMeta> = {
+  "0x7f9a88c2419a4e21b8f0471c9d648210375a004b901a8df9e874100c82fb1294": {
+    tenderId: 4,
+    trancheId: 1,
+    fileName: "GSDA_Borehole_Resistivity_Tomography_Scan.png",
+    timestamp: "2024-03-14 10:45:22 UTC",
+    billReference: "INV-2024-GSDA-001",
+  },
+  "0x4c2b9187e248b9a103c8091da316499820f171ea7e411b089c2fa7419e5d6290": {
+    tenderId: 4,
+    trancheId: 1,
+    fileName: "Heavy_Casing_Delivery_Ultrasonic_Log.pdf",
+    timestamp: "2024-03-16 14:12:08 UTC",
+    billReference: "INV-MH-CASING-8821",
+  },
+};
+
+export const DEFAULT_USED_BILL_REFERENCES: Record<string, UsedBillRefMeta> = {
+  "INV-2024-GSDA-001": {
+    tenderId: 4,
+    trancheId: 1,
+    hash: "0x7f9a88c2419a4e21b8f0471c9d648210375a004b901a8df9e874100c82fb1294",
+    timestamp: "2024-03-14 10:45:22 UTC",
+  },
+  "INV-MH-CASING-8821": {
+    tenderId: 4,
+    trancheId: 1,
+    hash: "0x4c2b9187e248b9a103c8091da316499820f171ea7e411b089c2fa7419e5d6290",
+    timestamp: "2024-03-16 14:12:08 UTC",
+  },
+};
+
+export type UserRole = "DONOR" | "NGO";
+
+export const TOTAL_BUDGET_TARGET_ETH = 50.0;
+export const TOTAL_BUDGET_TARGET_INR = 13464000.0;
+export const INITIAL_DISBURSED_ETH = 10.0;
+export const INITIAL_DISBURSED_INR = 2692800.0;
+export const INITIAL_VAULT_ETH = 40.0;
+export const INITIAL_VAULT_INR = 10771200.0;
+export const TRANCHE_WEIGHTS = [0.20, 0.30, 0.30, 0.20] as const;
+
+export function getCanonicalTranches(targetInr: number = TOTAL_BUDGET_TARGET_INR): TrancheState[] {
+  const t1Inr = Math.round(targetInr * 0.20); // ₹26,92,800
+  const t2Inr = Math.round(targetInr * 0.30); // ₹40,39,200
+  const t3Inr = Math.round(targetInr * 0.30); // ₹40,39,200
+  const t4Inr = targetInr - (t1Inr + t2Inr + t3Inr); // ₹26,92,800 (exact zero drift)
+
+  return [
+    {
+      trancheId: 1,
+      index: 0,
+      name: "Tranche 1: Mobilization & Hydrogeological Survey",
+      stage: "Mobilization",
+      amountEth: 10.0,
+      percentage: 20,
+      amountInr: t1Inr,
+      amountUsd: 32000.0,
+      status: "COMPLETED_VERIFIED",
+      badge: "RELEASED",
+      description: "Initial mobilization, hydro-geological mapping, and contractor site survey across 4 target village clusters.",
+      verifiedNullifier: "0x88c1901f2a4b77d1e2f3a4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e33e1",
+      releaseTxHash: "0x5e19f2bb0088aa9911cc22dd33445566778899aabbccddeeff00112233445566",
+      releasedAt: "2026-10-24 14:20:00 UTC",
+      recipientVendor: "Vidarbha Geological & Drilling Consultancy (GSTIN-27VWW001Z)",
+    },
+    {
+      trancheId: 2,
+      index: 1,
+      name: "Tranche 2: Heavy Material Sourcing & Borewell Casing Drilling",
+      stage: "Material Sourcing",
+      amountEth: 15.0,
+      percentage: 30,
+      amountInr: t2Inr,
+      amountUsd: 48000.0,
+      status: "PENDING_VERIFICATION",
+      badge: "CURRENT EARMARK",
+      description: "Procurement of 4x 5HP submersible pumps, 200m 150mm heavy PVC casing pipes, and drilling rig operations.",
+      verifiedNullifier: null,
+      recipientVendor: "Maharashtra Borewell & PVC Supply Co. (GSTIN-27WATER9988Z)",
+    },
+    {
+      trancheId: 3,
+      index: 2,
+      name: "Tranche 3: Solar Pump & 5,000L Storage Installation",
+      stage: "Installation",
+      amountEth: 15.0,
+      percentage: 30,
+      amountInr: t3Inr,
+      amountUsd: 48000.0,
+      status: "LOCKED",
+      badge: "LOCKED IN VAULT",
+      description: "Solar microgrid inverter connection, multi-stage water filtration, and 5000L HDPE clean water storage.",
+      verifiedNullifier: null,
+      recipientVendor: "Apex Green Solar & Clean Water Ltd (GSTIN-27SOLAR4411Z)",
+    },
+    {
+      trancheId: 4,
+      index: 3,
+      name: "Tranche 4: Commissioning, Fluoride Audit & Household Handover",
+      stage: "Commissioning & Audit",
+      amountEth: 10.0,
+      percentage: 20,
+      amountInr: t4Inr,
+      amountUsd: 32000.0,
+      status: "LOCKED",
+      badge: "LOCKED IN VAULT",
+      description: "Water quality lab testing, fluoride reduction audit, grampanchayat handover to 142 rural households.",
+      verifiedNullifier: null,
+      recipientVendor: "Maharashtra Rural Health Care Trust (GSTIN-27MED1122Z)",
+    },
+  ];
+}
+
 export interface LedgerContextValue {
+  activeRole: UserRole;
+  setActiveRole: (role: UserRole) => void;
+  toggleRole: () => void;
   totalDonated: number;
+  totalCommitted: number;
+  totalBudgetTarget: number;
+  totalBudgetTargetInr: number;
+  remainingToFund: number;
+  remainingToFundInr: number;
+  fundingPercentage: number;
+  isFullyFunded: boolean;
   vaultBalance: number;
   releasedAmount: number;
   escrowStatus: "ACTIVE" | "FROZEN";
@@ -129,7 +337,7 @@ export interface LedgerContextValue {
     donorIdentifier?: string;
     donorName?: string;
     amount: number;
-    rail: "CRYPTO" | "UPI" | "IN_KIND_LOGISTICS" | "VOLUNTEER_SERVICE";
+    rail: "CRYPTO" | "UPI" | "CARD" | "NET_BANKING" | "WIRE" | "BANK_TRANSFER" | "IN_KIND_LOGISTICS" | "VOLUNTEER_SERVICE";
     token: string;
     purposeName?: string;
     utrNumber?: string | null;
@@ -155,6 +363,17 @@ export interface LedgerContextValue {
     sessions?: number;
     volunteerStatus?: VolunteerServiceStatus;
   }) => LedgerTransaction;
+  fundTender: (params: {
+    tenderId: number;
+    tenderTitle: string;
+    amountEth: number;
+    rail: "CRYPTO" | "UPI" | "CARD" | "NET_BANKING" | "WIRE" | "BANK_TRANSFER" | "IN_KIND_LOGISTICS" | "VOLUNTEER_SERVICE";
+    token?: string;
+    donorIdentifier?: string;
+    donorName?: string;
+    utrNumber?: string | null;
+    txHash?: string;
+  }) => LedgerTransaction;
   releaseTranche: (
     trancheId: number,
     amountEth?: number,
@@ -166,7 +385,6 @@ export interface LedgerContextValue {
   trustScore: number;
   setTrustScore: (score: number) => void;
   statementFreshness: BankStatementFreshness;
-  refreshStatement: (daysAgo?: number, reportingPeriod?: string) => Promise<void>;
   volunteerServices: VolunteerServiceRecord[];
   volunteerImpact: VolunteerImpactSummary;
   logVolunteerService: (record: {
@@ -188,6 +406,45 @@ export interface LedgerContextValue {
   }) => Promise<VolunteerServiceRecord>;
   latestDonorTx: LedgerTransaction | null;
   setLatestDonorTx: (tx: LedgerTransaction | null) => void;
+  userProfile: UserProfile;
+  setUserProfile: React.Dispatch<React.SetStateAction<UserProfile>>;
+  linkUserProfile: (profile: Partial<UserProfile>) => void;
+  saveUserProfile: (profile: Partial<UserProfile>) => void;
+  unlinkUserProfile: () => void;
+  trancheProofs: TrancheProofRecord[];
+  usedProofHashes: Record<string, UsedProofHashMeta>;
+  usedBillReferences: Record<string, UsedBillRefMeta>;
+  malpracticeAlert: MalpracticeAlert | null;
+  submitTrancheProof: (params: {
+    tenderId: number;
+    trancheId: number;
+    stageName?: string;
+    proofType: "PROGRESS_IMAGE" | "BILL_INVOICE" | "COMPOSITE";
+    fileName: string;
+    fileSizeBytes: number;
+    sha256Hash: string;
+    billReference?: string;
+    claimedAmountInr: number;
+    vendorName: string;
+    previewUrl?: string;
+  }) => {
+    success: boolean;
+    duplicate: boolean;
+    error?: string;
+    alert?: MalpracticeAlert;
+    record: TrancheProofRecord;
+  };
+  dismissMalpracticeAlert: () => void;
+}
+
+export interface UserProfile {
+  name: string;
+  upiId: string;
+  bankName: string;
+  accountNumber: string;
+  ifscCode?: string;
+  isLinked: boolean;
+  isSaved?: boolean;
 }
 
 export interface BankStatementFreshness {
@@ -542,14 +799,14 @@ const INITIAL_TRANSACTIONS: LedgerTransaction[] = [
   },
   {
     id: "DON-901",
-    donor: "0x71C9...b901",
-    donorFull: "0x71C9414B8B67B543D75e3Ea2E59E50Eb147Eb901",
-    amount: "50.00 ETH",
+    donor: "Verified Escrow Contributor (HDFC •••• 4092)",
+    donorFull: "Verified Escrow Contributor (HDFC Institutional Escrow 4092)",
+    amount: "₹1,34,64,000",
     amountEth: 50.0,
     amountUsd: 160000.0,
     amountInr: 13464000.0,
     rail: "CRYPTO",
-    token: "ETH",
+    token: "INR",
     purpose: seedData.campaign.name,
     txHash: "0x8a9f2c11d4e8b00192f3a1c55e67d89012b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7",
     status: "LOCKED_IN_ESCROW",
@@ -562,15 +819,52 @@ const INITIAL_TRANSACTIONS: LedgerTransaction[] = [
 const LedgerContext = createContext<LedgerContextValue | null>(null);
 
 export function LedgerProvider({ children }: { children: React.ReactNode }) {
-  // Core financial state directly initialized from seedData
+  // Global Switchable Interface Role (DONOR vs NGO)
+  const [activeRole, setActiveRoleState] = useState<UserRole>("DONOR");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const saved = localStorage.getItem("bhl_user_role");
+      if (saved === "DONOR" || saved === "NGO") {
+        setActiveRoleState(saved as UserRole);
+      }
+    }
+  }, []);
+
+  const setActiveRole = useCallback((role: UserRole) => {
+    setActiveRoleState(role);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("bhl_user_role", role);
+    }
+  }, []);
+
+  const toggleRole = useCallback(() => {
+    setActiveRoleState((prev) => {
+      const next: UserRole = prev === "DONOR" ? "NGO" : "DONOR";
+      if (typeof window !== "undefined") {
+        localStorage.setItem("bhl_user_role", next);
+      }
+      return next;
+    });
+  }, []);
+
+  // Core financial state directly initialized from seedData, clamped to TOTAL_BUDGET_TARGET_ETH
   const [totalDonated, setTotalDonated] = useState<number>(
-    seedData.financials.totalDepositedEth
-  );
-  const [vaultBalance, setVaultBalance] = useState<number>(
-    seedData.financials.vaultBalanceEth
+    Math.min(seedData.financials.totalDepositedEth, TOTAL_BUDGET_TARGET_ETH)
   );
   const [releasedAmount, setReleasedAmount] = useState<number>(
     seedData.financials.totalReleasedEth
+  );
+  const [vaultBalance, setVaultBalance] = useState<number>(
+    Math.max(
+      0,
+      Number(
+        (
+          Math.min(seedData.financials.totalDepositedEth, TOTAL_BUDGET_TARGET_ETH) -
+          seedData.financials.totalReleasedEth
+        ).toFixed(4)
+      )
+    )
   );
   const [escrowStatus, setEscrowStatus] = useState<"ACTIVE" | "FROZEN">(
     seedData.escrowState.status as "ACTIVE" | "FROZEN"
@@ -581,8 +875,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [recentTxs, setRecentTxs] =
     useState<LedgerTransaction[]>(INITIAL_TRANSACTIONS);
   const [latestDonorTx, setLatestDonorTx] = useState<LedgerTransaction | null>(null);
-  const [tranches, setTranches] = useState<TrancheState[]>(
-    seedData.tranches as TrancheState[]
+  const [tranches, setTranches] = useState<TrancheState[]>(() =>
+    getCanonicalTranches()
   );
   const [trustScore, setTrustScore] = useState<number>(
     seedData.escrowState.status === "FROZEN" ? 32 : 98
@@ -590,6 +884,94 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [statementFreshness, setStatementFreshness] = useState<BankStatementFreshness>(DEFAULT_STATEMENT_FRESHNESS);
   const [volunteerServices, setVolunteerServices] = useState<VolunteerServiceRecord[]>(DEFAULT_VOLUNTEER_SERVICES);
   const [volunteerImpact, setVolunteerImpact] = useState<VolunteerImpactSummary>(DEFAULT_VOLUNTEER_IMPACT);
+
+  // Tranche proof upload, duplicate hash detection, and malpractice alert state
+  const [trancheProofs, setTrancheProofs] = useState<TrancheProofRecord[]>(DEFAULT_TRANCHE_PROOFS);
+  const [usedProofHashes, setUsedProofHashes] = useState<Record<string, UsedProofHashMeta>>(DEFAULT_USED_PROOF_HASHES);
+  const [usedBillReferences, setUsedBillReferences] = useState<Record<string, UsedBillRefMeta>>(DEFAULT_USED_BILL_REFERENCES);
+  const [malpracticeAlert, setMalpracticeAlert] = useState<MalpracticeAlert | null>(null);
+
+  // Dynamic user / donor account profile state (defaults to unlinked / guest)
+  const [userProfile, setUserProfile] = useState<UserProfile>({
+    name: "",
+    upiId: "",
+    bankName: "",
+    accountNumber: "",
+    ifscCode: "",
+    isLinked: false,
+    isSaved: false,
+  });
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const savedProfile = localStorage.getItem("bhl_user_profile");
+        if (savedProfile) {
+          const parsed = JSON.parse(savedProfile);
+          if (parsed && typeof parsed.name === "string" && (parsed.isLinked || parsed.isSaved)) {
+            setUserProfile(parsed);
+          }
+        }
+      } catch {}
+    }
+  }, []);
+
+  const saveUserProfile = useCallback((profile: Partial<UserProfile>) => {
+    setUserProfile((prev) => {
+      const updated: UserProfile = {
+        name: profile.name !== undefined ? profile.name : prev.name,
+        upiId: profile.upiId !== undefined ? profile.upiId : prev.upiId,
+        bankName: profile.bankName !== undefined ? profile.bankName : (prev.bankName || "HDFC Bank Institutional Escrow"),
+        accountNumber: profile.accountNumber !== undefined ? profile.accountNumber : (prev.accountNumber || "4092"),
+        ifscCode: profile.ifscCode !== undefined ? profile.ifscCode : (prev.ifscCode || "HDFC0001234"),
+        isLinked: false, // Explicitly saved locally, unlinked
+        isSaved: true,
+      };
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("bhl_user_profile", JSON.stringify(updated));
+        } catch {}
+      }
+      return updated;
+    });
+  }, []);
+
+  const linkUserProfile = useCallback((profile: Partial<UserProfile>) => {
+    setUserProfile((prev) => {
+      const updated: UserProfile = {
+        name: profile.name !== undefined ? profile.name : prev.name,
+        upiId: profile.upiId !== undefined ? profile.upiId : prev.upiId,
+        bankName: profile.bankName !== undefined ? profile.bankName : (prev.bankName || "HDFC Bank Institutional Escrow"),
+        accountNumber: profile.accountNumber !== undefined ? profile.accountNumber : (prev.accountNumber || "4092"),
+        ifscCode: profile.ifscCode !== undefined ? profile.ifscCode : (prev.ifscCode || "HDFC0001234"),
+        isLinked: true,
+        isSaved: true,
+      };
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("bhl_user_profile", JSON.stringify(updated));
+        } catch {}
+      }
+      return updated;
+    });
+  }, []);
+
+  const unlinkUserProfile = useCallback(() => {
+    setUserProfile({
+      name: "",
+      upiId: "",
+      bankName: "",
+      accountNumber: "",
+      ifscCode: "",
+      isLinked: false,
+      isSaved: false,
+    });
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.removeItem("bhl_user_profile");
+      } catch {}
+    }
+  }, []);
 
   // Recompute volunteer impact whenever volunteer services change
   useEffect(() => {
@@ -670,39 +1052,6 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       auditRule: "Anti-Inflation Guarantee: Pro-bono voluntary services are verified and tracked strictly by professional hours; estimated economic values are never inflated into cash or escrow totals.",
     });
   }, [volunteerServices]);
-
-  const refreshStatement = useCallback(async (daysAgo: number = 0, reportingPeriod?: string) => {
-    try {
-      const res = await fetch("http://127.0.0.1:8000/api/dashboard/statement-upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ daysAgo, reportingPeriod }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.statementFreshness) {
-          setStatementFreshness(data.statementFreshness);
-          return;
-        }
-      }
-    } catch {
-      // Local fallback
-    }
-
-    const anchorDate = new Date("2026-10-26T01:30:00Z");
-    const newDate = new Date(anchorDate.getTime() - (daysAgo * 86400000));
-    const isOverdue = daysAgo > 30;
-    const stalenessLevel = daysAgo <= 14 ? "FRESH" : daysAgo <= 30 ? "EXPIRING_SOON" : daysAgo <= 60 ? "OVERDUE" : "CRITICAL";
-    setStatementFreshness({
-      ...DEFAULT_STATEMENT_FRESHNESS,
-      lastStatementUploadDate: newDate.toISOString(),
-      reportingPeriod: reportingPeriod || (daysAgo === 0 ? "October 2026 Statement" : DEFAULT_STATEMENT_FRESHNESS.reportingPeriod),
-      daysElapsed: daysAgo,
-      isOverdue,
-      stalenessLevel,
-      warningBadge: isOverdue ? `⚠️ Statement Overdue: ${daysAgo} days since last upload` : `✓ Statement Current: ${daysAgo}d ago`,
-    });
-  }, []);
 
   const logVolunteerService = useCallback(async (record: {
     volunteerName: string;
@@ -796,15 +1145,20 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
   const [isLoadedFromStorage, setIsLoadedFromStorage] = useState(false);
 
-  // Load persisted state from localStorage on client mount
+  // Load persisted state from localStorage on client mount (strictly clamped to 100% budget cap)
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (typeof parsed.totalDonated === "number") setTotalDonated(parsed.totalDonated);
-        if (typeof parsed.vaultBalance === "number") setVaultBalance(parsed.vaultBalance);
-        if (typeof parsed.releasedAmount === "number") setReleasedAmount(parsed.releasedAmount);
+        if (typeof parsed.totalDonated === "number") {
+          const clamped = Math.min(parsed.totalDonated, TOTAL_BUDGET_TARGET_ETH);
+          const rawRel = typeof parsed.releasedAmount === "number" ? parsed.releasedAmount : INITIAL_DISBURSED_ETH;
+          const clampedRel = Math.min(clamped, Math.max(0, rawRel));
+          setTotalDonated(clamped);
+          setReleasedAmount(clampedRel);
+          setVaultBalance(Math.max(0, Number((clamped - clampedRel).toFixed(4))));
+        }
         if (parsed.escrowStatus === "ACTIVE" || parsed.escrowStatus === "FROZEN") {
           setEscrowStatus(parsed.escrowStatus);
         }
@@ -813,7 +1167,25 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           setRecentTxs(parsed.recentTxs);
         }
         if (Array.isArray(parsed.tranches) && parsed.tranches.length > 0) {
-          setTranches(parsed.tranches);
+          const canonical = getCanonicalTranches();
+          const normalized = canonical.map((c) => {
+            const m = parsed.tranches.find((t: any) => t.trancheId === c.trancheId);
+            if (m) {
+              return {
+                ...c,
+                status: m.status || c.status,
+                badge: m.badge || c.badge,
+                recipientVendor: m.recipientVendor || c.recipientVendor,
+                verifiedNullifier: m.verifiedNullifier ?? c.verifiedNullifier,
+                releaseTxHash: m.releaseTxHash ?? c.releaseTxHash,
+                releasedAt: m.releasedAt ?? c.releasedAt,
+              };
+            }
+            return c;
+          });
+          setTranches(normalized);
+        } else {
+          setTranches(getCanonicalTranches());
         }
         if (typeof parsed.trustScore === "number") {
           setTrustScore(parsed.trustScore);
@@ -842,13 +1214,38 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       if (e.key === STORAGE_KEY && e.newValue) {
         try {
           const parsed = JSON.parse(e.newValue);
-          if (typeof parsed.totalDonated === "number") setTotalDonated(parsed.totalDonated);
-          if (typeof parsed.vaultBalance === "number") setVaultBalance(parsed.vaultBalance);
-          if (typeof parsed.releasedAmount === "number") setReleasedAmount(parsed.releasedAmount);
+          if (typeof parsed.totalDonated === "number") {
+            const clamped = Math.min(parsed.totalDonated, TOTAL_BUDGET_TARGET_ETH);
+            const rawRel = typeof parsed.releasedAmount === "number" ? parsed.releasedAmount : INITIAL_DISBURSED_ETH;
+            const clampedRel = Math.min(clamped, Math.max(0, rawRel));
+            setTotalDonated(clamped);
+            setReleasedAmount(clampedRel);
+            setVaultBalance(Math.max(0, Number((clamped - clampedRel).toFixed(4))));
+          }
           if (parsed.escrowStatus) setEscrowStatus(parsed.escrowStatus);
           if (parsed.frozenReason !== undefined) setFrozenReason(parsed.frozenReason);
           if (Array.isArray(parsed.recentTxs)) setRecentTxs(parsed.recentTxs);
-          if (Array.isArray(parsed.tranches)) setTranches(parsed.tranches);
+          if (Array.isArray(parsed.tranches) && parsed.tranches.length > 0) {
+            const canonical = getCanonicalTranches();
+            const normalized = canonical.map((c) => {
+              const m = parsed.tranches.find((t: any) => t.trancheId === c.trancheId);
+              if (m) {
+                return {
+                  ...c,
+                  status: m.status || c.status,
+                  badge: m.badge || c.badge,
+                  recipientVendor: m.recipientVendor || c.recipientVendor,
+                  verifiedNullifier: m.verifiedNullifier ?? c.verifiedNullifier,
+                  releaseTxHash: m.releaseTxHash ?? c.releaseTxHash,
+                  releasedAt: m.releasedAt ?? c.releasedAt,
+                };
+              }
+              return c;
+            });
+            setTranches(normalized);
+          } else {
+            setTranches(getCanonicalTranches());
+          }
           if (typeof parsed.trustScore === "number") setTrustScore(parsed.trustScore);
           else if (parsed.escrowStatus === "FROZEN") setTrustScore(32);
         } catch {
@@ -865,9 +1262,10 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isLoadedFromStorage) return;
     try {
+      const clamped = Math.min(totalDonated, TOTAL_BUDGET_TARGET_ETH);
       const stateToSave = {
-        totalDonated,
-        vaultBalance,
+        totalDonated: clamped,
+        vaultBalance: Math.max(0, Number((clamped - releasedAmount).toFixed(4))),
         releasedAmount,
         escrowStatus,
         frozenReason,
@@ -887,7 +1285,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       donorIdentifier?: string;
       donorName?: string;
       amount: number;
-      rail: "CRYPTO" | "UPI" | "IN_KIND_LOGISTICS" | "VOLUNTEER_SERVICE";
+      rail: "CRYPTO" | "UPI" | "CARD" | "NET_BANKING" | "WIRE" | "BANK_TRANSFER" | "IN_KIND_LOGISTICS" | "VOLUNTEER_SERVICE";
       token: string;
       purposeName?: string;
       utrNumber?: string | null;
@@ -1012,7 +1410,9 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       const donorLabel =
         params.donorIdentifier ||
         params.donorName ||
-        "0x71C9...b901";
+        (userProfile.isLinked
+          ? `${userProfile.name} • ${userProfile.upiId || userProfile.bankName}`
+          : "Verified Contributor • Escrow Settlement");
 
       const finalInventory = params.inventory || (isNonCash ? {
         pledged: params.quantity || params.amount,
@@ -1057,17 +1457,21 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       };
 
       // State updates:
-      // If Cash donation, scale liquid vault and milestone tranches
+      // If Cash donation, scale liquid vault and milestone tranches (strictly capped at TOTAL_BUDGET_TARGET_ETH)
       // If Non-Cash in-kind donation or Volunteer Service, record in live transaction feed without diluting liquid cash escrow
       if (!isNonCash && !isVolunteer) {
-        const finalEth = Number(amountEth.toFixed(4));
-        setTotalDonated((prev) => Number((prev + finalEth).toFixed(4)));
-        setVaultBalance((prev) => Number((prev + finalEth).toFixed(4)));
-        setReleasedAmount(0.0);
+        setTotalDonated((prev) => {
+          const clampedPrev = Math.min(prev, TOTAL_BUDGET_TARGET_ETH);
+          const headroom = Math.max(0, Number((TOTAL_BUDGET_TARGET_ETH - clampedPrev).toFixed(4)));
+          const finalEth = Math.min(Number(amountEth.toFixed(4)), headroom);
+          const newDonated = Math.min(Number((clampedPrev + finalEth).toFixed(4)), TOTAL_BUDGET_TARGET_ETH);
+          setVaultBalance(Math.max(0, Number((newDonated - (releasedAmount || 10.0)).toFixed(4))));
+          return newDonated;
+        });
 
         const t_splits = [0.20, 0.30, 0.30, 0.20];
         setTranches((prev) => {
-          const totalPool = (totalDonated || 50.0) + finalEth;
+          const totalPool = Math.min(TOTAL_BUDGET_TARGET_ETH, (totalDonated || 50.0) + amountEth);
           return prev.map((t, idx) => {
             const pct = t_splits[idx] ?? 0.25;
             const tEth = Number((totalPool * pct).toFixed(4));
@@ -1095,6 +1499,84 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  // 1b. Fund Vendor Tender Action (Dynamic Flow into Purpose-Bound Tender)
+  const fundTender = useCallback(
+    (params: {
+      tenderId: number;
+      tenderTitle: string;
+      amountEth: number;
+      rail: "CRYPTO" | "UPI" | "CARD" | "NET_BANKING" | "WIRE" | "BANK_TRANSFER" | "IN_KIND_LOGISTICS" | "VOLUNTEER_SERVICE";
+      token?: string;
+      donorIdentifier?: string;
+      donorName?: string;
+      utrNumber?: string | null;
+      txHash?: string;
+    }): LedgerTransaction => {
+      const ethRate = seedData.financials.exchangeRates.ethUsd;
+      const inrRate = seedData.financials.exchangeRates.usdInr;
+      const finalEth = Number(params.amountEth.toFixed(4));
+      const amountUsd = Number((finalEth * ethRate).toFixed(2));
+      const amountInr = Number((amountUsd * inrRate).toFixed(2));
+
+      let displayAmount = `${finalEth.toFixed(2)} ETH`;
+      if (params.rail === "UPI" || params.rail === "CARD" || params.rail === "NET_BANKING" || params.rail === "BANK_TRANSFER" || params.rail === "WIRE") {
+        displayAmount = `₹${amountInr.toLocaleString("en-IN")} INR`;
+      }
+
+      setTotalDonated((prev) => {
+        const clampedPrev = Math.min(prev, TOTAL_BUDGET_TARGET_ETH);
+        const headroom = Math.max(0, Number((TOTAL_BUDGET_TARGET_ETH - clampedPrev).toFixed(4)));
+        const allowedEth = Math.min(finalEth, headroom);
+        const newDonated = Math.min(Number((clampedPrev + allowedEth).toFixed(4)), TOTAL_BUDGET_TARGET_ETH);
+        setVaultBalance(Math.max(0, Number((newDonated - (releasedAmount || 10.0)).toFixed(4))));
+        return newDonated;
+      });
+
+      const txHash =
+        params.txHash ||
+        "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+      const newId = `TND-${params.tenderId}-${Date.now().toString().slice(-4)}`;
+      const donorLabel =
+        params.donorIdentifier ||
+        params.donorName ||
+        (userProfile.isLinked
+          ? `${userProfile.name} • ${userProfile.upiId || userProfile.bankName}`
+          : "Verified Contributor • Escrow Settlement");
+
+      const newTx: LedgerTransaction = {
+        id: newId,
+        donor: donorLabel.includes("@")
+          ? donorLabel
+          : `${donorLabel.slice(0, 6)}...${donorLabel.slice(-4)}`,
+        donorFull: donorLabel,
+        amount: displayAmount,
+        amountEth: finalEth,
+        amountUsd: amountUsd,
+        amountInr: amountInr,
+        rail: params.rail === "WIRE" ? "BANK_TRANSFER" : params.rail,
+        token: params.token || (params.rail === "CRYPTO" ? "ETH" : "INR"),
+        purpose: `Tender #${params.tenderId}: ${params.tenderTitle}`,
+        txHash,
+        status: "LOCKED_IN_ESCROW",
+        timestamp: "Just now (Tender Funded)",
+        block: 20491892 + Math.floor(Math.random() * 5),
+        utrNumber: params.utrNumber || null,
+        donorTaxId: "ABCDE1234F",
+        taxReceiptId: `80G-2026-${Math.floor(100000 + Math.random() * 900000)}`,
+        contributionType: "MONEY",
+      };
+
+      setLatestDonorTx(newTx);
+      try {
+        localStorage.setItem("LATEST_DONOR_TX", JSON.stringify(newTx));
+      } catch {}
+
+      setRecentTxs((prev) => [newTx, ...prev]);
+      return newTx;
+    },
+    []
+  );
+
   // 2. Release Tranche Action
   const releaseTranche = useCallback(
     (trancheId: number, amountEth?: number, vendorName?: string) => {
@@ -1102,8 +1584,11 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         prev.map((t) => {
           if (t.trancheId === trancheId) {
             const releaseAmount = amountEth || t.amountEth;
-            setReleasedAmount((r) => Number((r + releaseAmount).toFixed(4)));
-            setVaultBalance((b) => Math.max(0, Number((b - releaseAmount).toFixed(4))));
+            setReleasedAmount((r) => {
+              const nextRel = Math.min(TOTAL_BUDGET_TARGET_ETH, Number((r + releaseAmount).toFixed(4)));
+              setVaultBalance(Math.max(0, Number((TOTAL_BUDGET_TARGET_ETH - nextRel).toFixed(4))));
+              return nextRel;
+            });
 
             const releaseTx: LedgerTransaction = {
               id: `DISB-${t.trancheId}`,
@@ -1177,19 +1662,161 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     setTrustScore(98);
   }, []);
 
-  // 5. Reset to Baseline Seed State
+  // 5. Dismiss Malpractice Alert
+  const dismissMalpracticeAlert = useCallback(() => {
+    setMalpracticeAlert(null);
+  }, []);
+
+  // 6. Submit Tranche Proof with Duplicate SHA-256 Hash & Bill Blocker
+  const submitTrancheProof = useCallback(
+    (params: {
+      tenderId: number;
+      trancheId: number;
+      stageName?: string;
+      proofType: "PROGRESS_IMAGE" | "BILL_INVOICE" | "COMPOSITE";
+      fileName: string;
+      fileSizeBytes: number;
+      sha256Hash: string;
+      billReference?: string;
+      claimedAmountInr: number;
+      vendorName: string;
+      previewUrl?: string;
+    }) => {
+      const normHash = params.sha256Hash.toLowerCase().trim();
+      const normBill = params.billReference ? params.billReference.toUpperCase().trim() : undefined;
+
+      const existingHashMatch = usedProofHashes[normHash];
+      const existingBillMatch = normBill ? usedBillReferences[normBill] : undefined;
+      const isDuplicate = Boolean(existingHashMatch || existingBillMatch);
+
+      if (isDuplicate) {
+        const reusedTender = existingHashMatch?.tenderId ?? existingBillMatch?.tenderId ?? 4;
+        const reusedTranche = existingHashMatch?.trancheId ?? existingBillMatch?.trancheId ?? 1;
+        const originalFile = existingHashMatch?.fileName || "Previously Settled Milestone Invoice/Proof";
+        const originalTime = existingHashMatch?.timestamp || "2024-03-14 10:45:22 UTC";
+
+        const reason = existingHashMatch
+          ? `Duplicate SHA-256 Hash (${normHash.slice(0, 10)}...${normHash.slice(-6)}) detected! This exact proof document was previously anchored and disbursed under Tender #${reusedTender}, Tranche #${reusedTranche}.`
+          : `Duplicate Bill / Invoice Reference (${normBill}) detected! This invoice number was already disbursed under Tender #${reusedTender}, Tranche #${reusedTranche}.`;
+
+        const alert: MalpracticeAlert = {
+          id: `MALPRACTICE-${Date.now()}`,
+          tenderId: params.tenderId,
+          trancheId: params.trancheId,
+          attemptedHash: normHash,
+          attemptedBillRef: normBill,
+          reusedFromTenderId: reusedTender,
+          reusedFromTrancheId: reusedTranche,
+          originalFileName: originalFile,
+          originalTimestamp: originalTime,
+          blockedTimestamp: new Date().toUTCString(),
+          reason,
+          claimedAmountInr: params.claimedAmountInr,
+        };
+
+        setMalpracticeAlert(alert);
+
+        const rejectedRecord: TrancheProofRecord = {
+          id: `REJ-${Date.now()}`,
+          tenderId: params.tenderId,
+          trancheId: params.trancheId,
+          stageName: params.stageName || `Tranche ${params.trancheId}`,
+          proofType: params.proofType,
+          fileName: params.fileName,
+          fileSizeBytes: params.fileSizeBytes,
+          sha256Hash: normHash,
+          billReference: normBill,
+          claimedAmountInr: params.claimedAmountInr,
+          claimedAmountEth: params.claimedAmountInr / 269280,
+          vendorName: params.vendorName,
+          timestamp: new Date().toUTCString(),
+          status: "REJECTED_DUPLICATE_MALPRACTICE",
+          rejectionReason: reason,
+          previewUrl: params.previewUrl,
+        };
+
+        setTrancheProofs((prev) => [rejectedRecord, ...prev]);
+
+        return {
+          success: false,
+          duplicate: true,
+          error: reason,
+          alert,
+          record: rejectedRecord,
+        };
+      }
+
+      // Valid new proof
+      const record: TrancheProofRecord = {
+        id: `PRF-${Date.now()}`,
+        tenderId: params.tenderId,
+        trancheId: params.trancheId,
+        stageName: params.stageName || `Tranche ${params.trancheId}`,
+        proofType: params.proofType,
+        fileName: params.fileName,
+        fileSizeBytes: params.fileSizeBytes,
+        sha256Hash: normHash,
+        billReference: normBill,
+        claimedAmountInr: params.claimedAmountInr,
+        claimedAmountEth: params.claimedAmountInr / 269280,
+        vendorName: params.vendorName,
+        timestamp: new Date().toUTCString(),
+        status: "VERIFIED",
+        previewUrl: params.previewUrl,
+      };
+
+      setUsedProofHashes((prev) => ({
+        ...prev,
+        [normHash]: {
+          tenderId: params.tenderId,
+          trancheId: params.trancheId,
+          fileName: params.fileName,
+          timestamp: record.timestamp,
+          billReference: normBill,
+        },
+      }));
+
+      if (normBill) {
+        setUsedBillReferences((prev) => ({
+          ...prev,
+          [normBill]: {
+            tenderId: params.tenderId,
+            trancheId: params.trancheId,
+            hash: normHash,
+            timestamp: record.timestamp,
+          },
+        }));
+      }
+
+      setTrancheProofs((prev) => [record, ...prev]);
+
+      return {
+        success: true,
+        duplicate: false,
+        record,
+      };
+    },
+    [usedProofHashes, usedBillReferences]
+  );
+
+  // 7. Reset to Baseline Seed State
   const resetToBaseline = useCallback(() => {
-    setTotalDonated(seedData.financials.totalDepositedEth);
-    setVaultBalance(seedData.financials.vaultBalanceEth);
-    setReleasedAmount(seedData.financials.totalReleasedEth);
+    const clampedDonated = Math.min(seedData.financials.totalDepositedEth, TOTAL_BUDGET_TARGET_ETH);
+    setTotalDonated(clampedDonated);
+    setVaultBalance(seedData.financials.vaultBalanceEth); // 40.0
+    setReleasedAmount(seedData.financials.totalReleasedEth); // 10.0
     setEscrowStatus(seedData.escrowState.status as "ACTIVE" | "FROZEN");
     setFrozenReason(null);
     setTrustScore(98);
     setRecentTxs(INITIAL_TRANSACTIONS);
-    setTranches(seedData.tranches as TrancheState[]);
+    setTranches(getCanonicalTranches());
     setStatementFreshness(DEFAULT_STATEMENT_FRESHNESS);
     setVolunteerServices(DEFAULT_VOLUNTEER_SERVICES);
     setVolunteerImpact(DEFAULT_VOLUNTEER_IMPACT);
+    setTrancheProofs(DEFAULT_TRANCHE_PROOFS);
+    setUsedProofHashes(DEFAULT_USED_PROOF_HASHES);
+    setUsedBillReferences(DEFAULT_USED_BILL_REFERENCES);
+    setMalpracticeAlert(null);
 
     try {
       localStorage.removeItem(STORAGE_KEY);
@@ -1198,10 +1825,31 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const clampedDonated = Math.min(totalDonated, TOTAL_BUDGET_TARGET_ETH);
+  const totalCommitted = clampedDonated;
+  const totalBudgetTarget = TOTAL_BUDGET_TARGET_ETH;
+  const totalBudgetTargetInr = TOTAL_BUDGET_TARGET_INR;
+  const clampedReleased = Math.min(clampedDonated, Math.max(0, releasedAmount || INITIAL_DISBURSED_ETH));
+  const derivedVault = Math.max(0, Number((clampedDonated - clampedReleased).toFixed(4)));
+  const remainingToFund = Math.max(0, Number((TOTAL_BUDGET_TARGET_ETH - clampedDonated).toFixed(4)));
+  const remainingToFundInr = Math.max(0, Math.round(TOTAL_BUDGET_TARGET_INR - clampedDonated * 269280));
+  const fundingPercentage = Math.min(100, Math.round((clampedDonated / TOTAL_BUDGET_TARGET_ETH) * 100));
+  const isFullyFunded = clampedDonated >= TOTAL_BUDGET_TARGET_ETH - 0.0001;
+
   const value: LedgerContextValue = {
-    totalDonated,
-    vaultBalance,
-    releasedAmount,
+    activeRole,
+    setActiveRole,
+    toggleRole,
+    totalDonated: clampedDonated,
+    totalCommitted,
+    totalBudgetTarget,
+    totalBudgetTargetInr,
+    remainingToFund,
+    remainingToFundInr,
+    fundingPercentage,
+    isFullyFunded,
+    vaultBalance: derivedVault,
+    releasedAmount: clampedReleased,
     escrowStatus,
     frozenReason,
     recentTxs,
@@ -1210,6 +1858,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     exchangeRates: seedData.financials.exchangeRates,
     liveSyncConnected: true,
     addDonation,
+    fundTender,
     releaseTranche,
     freezeEscrow,
     unfreezeEscrow,
@@ -1217,12 +1866,22 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     trustScore,
     setTrustScore,
     statementFreshness,
-    refreshStatement,
     volunteerServices,
     volunteerImpact,
     logVolunteerService,
     latestDonorTx,
     setLatestDonorTx,
+    userProfile,
+    setUserProfile,
+    linkUserProfile,
+    saveUserProfile,
+    unlinkUserProfile,
+    trancheProofs,
+    usedProofHashes,
+    usedBillReferences,
+    malpracticeAlert,
+    submitTrancheProof,
+    dismissMalpracticeAlert,
   };
 
   return (
