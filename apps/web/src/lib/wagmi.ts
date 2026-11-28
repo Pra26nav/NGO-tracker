@@ -1,5 +1,5 @@
 import { http, createConfig } from "wagmi";
-import { baseSepolia, polygonAmoy, sepolia } from "wagmi/chains";
+import { baseSepolia, polygonAmoy, sepolia } from "viem/chains";
 import { injected } from "wagmi/connectors/injected";
 
 export const wagmiConfig = createConfig({
