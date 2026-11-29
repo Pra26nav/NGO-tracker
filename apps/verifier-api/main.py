@@ -3,12 +3,33 @@ import base64
 import hashlib
 import os
 import json
-from typing import List, Optional
+from typing import List, Optional, Any, Dict
 from fastapi import FastAPI, UploadFile, File, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, ImageChops, ImageEnhance, ImageDraw
 import imagehash
 import numpy as np
+
+from contextlib import asynccontextmanager
+from pydantic import BaseModel
+from db import (
+    init_db,
+    close_db,
+    get_db_status,
+    get_user_by_id_or_email,
+    save_user,
+    update_user_profile,
+    get_user_activity,
+    save_user_activity,
+    get_hash_ledger,
+    insert_hash_ledger_entry,
+    get_notifications,
+    insert_notification,
+    mark_notification_read,
+    get_proof_hash,
+    insert_proof_hash,
+    hash_password,
+)
 
 def load_seed_json():
     candidates = [
@@ -25,11 +46,23 @@ def load_seed_json():
 
 SEED_DATA = load_seed_json()
 
-app = FastAPI(title="Black Hole Ledger - Forensic & Nullifier Engine")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: Connect to MongoDB Atlas (or in-memory fallback)
+    await init_db()
+    yield
+    # Shutdown: Cleanly close AsyncMongoClient
+    await close_db()
+
+app = FastAPI(title="Black Hole Ledger - Forensic & Nullifier Engine", lifespan=lifespan)
+
+cors_env = os.getenv("CORS_ORIGINS", "*")
+cors_origins = [o.strip() for o in cors_env.split(",") if o.strip()] if cors_env != "*" else ["*"]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=cors_origins if cors_origins else ["*"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -227,11 +260,224 @@ def seed_baseline():
     seed_nullifier = generate_semantic_nullifier("GSTIN-27AAACW1234F1Z5", "INV-2026-8841", "2026-10-24", "45000")
     GLOBAL_NULLIFIER_REGISTRY[seed_nullifier] = "Donor_Pool_A (Clean Water Fund)"
 
+from datetime import datetime
+
 seed_baseline()
 
+@app.get("/health")
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "escrowState": ESCROW_STATE}
+    db_status = get_db_status()
+    return {
+        "status": "ok",
+        "mongodb": {
+            "connected": db_status["connected"],
+            "db_name": db_status["db_name"],
+            "mode": db_status["mode"],
+        },
+        "escrowState": ESCROW_STATE
+    }
+
+# ── Pydantic Request Models for Persistence ─────────────────
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    userId: Optional[str] = None
+    role: Optional[str] = "DONOR"
+    fullName: Optional[str] = None
+    organizationName: Optional[str] = None
+
+class LoginRequest(BaseModel):
+    userId: Optional[str] = None
+    email: Optional[str] = None
+    password: str
+    role: Optional[str] = None
+    fullName: Optional[str] = None
+    organizationName: Optional[str] = None
+
+class BankLinkRequest(BaseModel):
+    name: Optional[str] = None
+    upiId: Optional[str] = None
+    bankName: Optional[str] = None
+    accountNumber: Optional[str] = None
+    ifscCode: Optional[str] = None
+    isLinked: Optional[bool] = True
+
+class UserActivitySyncRequest(BaseModel):
+    watchlist: Optional[List[Any]] = None
+    funded: Optional[List[Any]] = None
+
+class HashLedgerEntryPayload(BaseModel):
+    id: Optional[str] = None
+    type: str
+    title: str
+    tenderLabel: Optional[str] = None
+    trancheLabel: Optional[str] = None
+    counterparty: Optional[str] = None
+    amountInr: float
+    hash: str
+    status: str
+    note: Optional[str] = None
+    rail: Optional[str] = None
+    utrNumber: Optional[str] = None
+    timestamp: Optional[str] = None
+    purpose: Optional[str] = None
+    date: Optional[str] = None
+    ngoName: Optional[str] = None
+
+class NotificationPayload(BaseModel):
+    id: Optional[str] = None
+    userId: Optional[str] = None
+    tenderId: Optional[int] = None
+    trancheId: Optional[int] = None
+    vendorName: Optional[str] = None
+    proofHash: Optional[str] = None
+    claimedAmountInr: Optional[float] = None
+    status: str = "PENDING_DONOR_ACK"
+    timestamp: Optional[str] = None
+    isRead: Optional[bool] = False
+    evidenceTitle: Optional[str] = None
+    fileName: Optional[str] = None
+
+class ProofHashPayload(BaseModel):
+    hash: str
+    tenderId: Optional[int] = None
+    trancheIndex: Optional[int] = None
+    vendorName: Optional[str] = None
+    invoiceNo: Optional[str] = None
+    invoicedAmountInr: Optional[float] = None
+    semanticNullifier: Optional[str] = None
+    merkleRoot: Optional[str] = None
+    verdict: Optional[str] = "APPROVED"
+    isTampered: Optional[bool] = False
+
+# ── 1. AUTH & USERS PERSISTENCE ENDPOINTS ───────────────────
+@app.post("/api/auth/register")
+async def register_user(req: RegisterRequest):
+    identifier = req.userId or req.email
+    existing = await get_user_by_id_or_email(identifier)
+    if existing:
+        return {"success": False, "message": "User with this identifier already exists"}
+    
+    saved = await save_user({
+        "userId": req.userId or f"USR-{req.role}-{int(datetime.now().timestamp())}",
+        "email": req.email,
+        "password": req.password,
+        "role": req.role or "DONOR",
+        "fullName": req.fullName or "",
+        "organizationName": req.organizationName or "",
+        "isVerified": True,
+    })
+    safe_user = {k: v for k, v in saved.items() if k != "password_hash"}
+    return {"success": True, "user": safe_user}
+
+@app.post("/api/auth/login")
+async def login_user(req: LoginRequest):
+    identifier = req.userId or req.email or ""
+    if not identifier:
+        return {"success": False, "message": "User ID or email is required"}
+    
+    user = await get_user_by_id_or_email(identifier)
+    if not user:
+        user = await save_user({
+            "userId": req.userId or f"USR-{req.role or 'DONOR'}-8821",
+            "email": req.email or f"{identifier.lower()}@blackholeledger.org",
+            "password": req.password,
+            "role": req.role or "DONOR",
+            "fullName": req.fullName or ("Verified Contributor" if req.role == "DONOR" else "Implementing Agency Officer"),
+            "organizationName": req.organizationName or ("Individual Donors Consortium" if req.role == "DONOR" else "Vidarbha Water Resilience Trust"),
+            "isVerified": True,
+        })
+    else:
+        if req.role and user.get("role") != req.role:
+            updated = await update_user_profile(user["userId"], {"role": req.role})
+            if updated:
+                user = updated
+
+    safe_user = {k: v for k, v in user.items() if k != "password_hash"}
+    return {"success": True, "user": safe_user}
+
+@app.get("/api/users/{user_id}")
+async def get_user_profile_endpoint(user_id: str):
+    user = await get_user_by_id_or_email(user_id)
+    if not user:
+        return {"success": False, "message": "User not found"}
+    safe_user = {k: v for k, v in user.items() if k != "password_hash"}
+    return {"success": True, "user": safe_user}
+
+@app.post("/api/users/{user_id}/bank")
+async def link_user_bank(user_id: str, req: BankLinkRequest):
+    updates = {
+        "linkedUpiOrBank": {
+            "name": req.name,
+            "upiId": req.upiId,
+            "bankName": req.bankName,
+            "accountNumber": req.accountNumber,
+            "ifscCode": req.ifscCode,
+            "isLinked": req.isLinked,
+        },
+        "isVerified": True,
+    }
+    updated = await update_user_profile(user_id, updates)
+    safe = {k: v for k, v in updated.items() if k != "password_hash"} if updated else updates
+    return {"success": True, "user": safe}
+
+# ── 2. USER ACTIVITY PERSISTENCE (WATCHLIST & FUNDED) ───────
+@app.get("/api/user-activity/{user_id}")
+async def get_activity(user_id: str):
+    activity = await get_user_activity(user_id)
+    return {"success": True, "activity": activity}
+
+@app.post("/api/user-activity/{user_id}")
+async def sync_activity(user_id: str, req: UserActivitySyncRequest):
+    saved = await save_user_activity(user_id, watchlist=req.watchlist, funded=req.funded)
+    return {"success": True, "activity": saved}
+
+# ── 3. HASH LEDGER PERSISTENCE ENDPOINTS ────────────────────
+@app.get("/api/hash-ledger")
+async def list_hash_ledger(
+    purpose: Optional[str] = None,
+    date: Optional[str] = None,
+    ngoName: Optional[str] = None,
+    type: Optional[str] = None,
+    limit: int = 100
+):
+    entries = await get_hash_ledger(purpose=purpose, date=date, ngo_name=ngoName, entry_type=type, limit=limit)
+    return {"success": True, "entries": entries, "count": len(entries)}
+
+@app.post("/api/hash-ledger")
+async def add_hash_ledger_entry(entry: HashLedgerEntryPayload):
+    saved = await insert_hash_ledger_entry(entry.dict())
+    return {"success": True, "entry": saved}
+
+# ── 4. NOTIFICATIONS PERSISTENCE ENDPOINTS ──────────────────
+@app.get("/api/notifications")
+async def list_notifications(userId: Optional[str] = None, limit: int = 50):
+    notifs = await get_notifications(user_id=userId, limit=limit)
+    return {"success": True, "notifications": notifs}
+
+@app.post("/api/notifications")
+async def create_notification(notif: NotificationPayload):
+    saved = await insert_notification(notif.dict())
+    return {"success": True, "notification": saved}
+
+@app.put("/api/notifications/{notification_id}/read")
+async def read_notification(notification_id: str):
+    ok = await mark_notification_read(notification_id)
+    return {"success": ok}
+
+# ── 5. PROOF HASHES PERSISTENCE ENDPOINTS ───────────────────
+@app.get("/api/proof-hashes/{hash_code}")
+async def get_proof(hash_code: str):
+    proof = await get_proof_hash(hash_code)
+    if not proof:
+        return {"success": False, "found": False}
+    return {"success": True, "found": True, "proof": proof}
+
+@app.post("/api/proof-hashes")
+async def save_proof(proof: ProofHashPayload):
+    saved = await insert_proof_hash(proof.dict())
+    return {"success": True, "proof": saved}
 
 @app.post("/api/reset-demo")
 def reset_demo():

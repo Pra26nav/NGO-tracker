@@ -1,0 +1,388 @@
+"use client";
+
+import React, { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useLedger, UserRole } from "@/context/ledger-context";
+import {
+  ShieldCheck,
+  LogIn,
+  UserPlus,
+  CheckCircle2,
+  Building2,
+  HeartHandshake,
+  Lock,
+  Mail,
+  User,
+  AlertCircle,
+  RefreshCw,
+  ArrowRight,
+  Sparkles,
+} from "lucide-react";
+
+type AuthMode = "LOGIN" | "SIGNUP";
+
+export default function AuthPage() {
+  const router = useRouter();
+  const ledger = useLedger();
+
+  const [mode, setMode] = useState<AuthMode>("LOGIN");
+  const [role, setRole] = useState<UserRole>("DONOR");
+
+  // Core Required Form Fields
+  const [userId, setUserId] = useState("USR-DONOR-8821");
+  const [email, setEmail] = useState("donor@blackholeledger.org");
+  const [password, setPassword] = useState("EscrowPass#2026");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [organizationName, setOrganizationName] = useState("");
+
+  // Status & Feedback
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // One-click demo presets
+  const handleApplyPreset = (presetRole: UserRole, presetEmail: string, presetUserId: string, presetOrg: string) => {
+    setRole(presetRole);
+    setEmail(presetEmail);
+    setUserId(presetUserId);
+    setPassword("DemoSecurePass#2026");
+    setFullName(presetRole === "DONOR" ? "Priya Sharma (Verified Donor)" : "Vidarbha Water Resilience Trust Ops");
+    setOrganizationName(presetOrg);
+    setErrorMessage(null);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+
+    // Validation
+    const cleanUserId = userId.trim();
+    const cleanEmail = email.trim();
+
+    if (!cleanUserId) {
+      setErrorMessage("Please enter your User ID or Unique Identifier.");
+      return;
+    }
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      setErrorMessage("Please enter a valid email address.");
+      return;
+    }
+    if (!password || password.length < 6) {
+      setErrorMessage("Password must be at least 6 characters in length.");
+      return;
+    }
+    if (mode === "SIGNUP") {
+      if (password !== confirmPassword) {
+        setErrorMessage("Passwords do not match. Please re-enter.");
+        return;
+      }
+    }
+
+    setIsSubmitting(true);
+
+    setTimeout(() => {
+      setIsSubmitting(false);
+
+      // Lock user session in ledger context and persist
+      ledger.login({
+        userId: cleanUserId,
+        email: cleanEmail,
+        role,
+        fullName: fullName || (role === "DONOR" ? "Institutional Contributor" : "Implementing Agency Officer"),
+        organizationName: organizationName || (role === "DONOR" ? "Individual Donors Consortium" : "Vidarbha Water Resilience Trust"),
+      });
+
+      setSuccessMessage(
+        `Session locked as ${role === "DONOR" ? "Donor View" : "NGO Portal"} (${cleanUserId}). Entering workspace...`
+      );
+
+      setTimeout(() => {
+        router.push("/projects");
+      }, 700);
+    }, 400);
+  };
+
+  return (
+    <div className="min-h-screen bg-dot-pattern flex flex-col justify-center items-center py-8 px-4 sm:px-6">
+      
+      {/* Centered Single-Column Container */}
+      <div className="max-w-md w-full flex flex-col gap-5">
+        
+        {/* Brand & Aperture Header */}
+        <div className="flex flex-col items-center text-center gap-2">
+          <div className="w-12 h-12 bg-primary border-2 border-black rounded-xl flex items-center justify-center shadow-brutal">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="8" stroke="#000000" strokeWidth="2.5" />
+              <circle cx="12" cy="12" r="3" fill="#000000" />
+              <path d="M12 2V6M12 18V22M2 12H6M18 12H22" stroke="#000000" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          </div>
+
+          <div>
+            <h1 className="font-heading font-black text-2xl sm:text-3xl uppercase tracking-tight text-black">
+              THE BLACK HOLE LEDGER
+            </h1>
+            <p className="font-mono text-xs text-black/70 font-bold uppercase tracking-wide pt-0.5">
+              Purpose-Bound Escrow &amp; Milestone Gateway
+            </p>
+          </div>
+        </div>
+
+        {/* Focused Brutalist Card */}
+        <div className="card-brutal p-6 sm:p-7 rounded-2xl border-2 border-black bg-white flex flex-col gap-5 shadow-brutal">
+          
+          {/* Tab Selector: Log In vs Sign Up */}
+          <div className="grid grid-cols-2 p-1 rounded-xl bg-neutral-100 border-2 border-black shadow-brutal-xs font-heading font-black text-xs uppercase">
+            <button
+              type="button"
+              onClick={() => {
+                setMode("LOGIN");
+                setErrorMessage(null);
+              }}
+              className={`py-2 px-3 rounded-lg border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                mode === "LOGIN"
+                  ? "bg-black text-white border-black shadow-brutal-2xs"
+                  : "border-transparent text-black/60 hover:text-black"
+              }`}
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>LOG IN</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMode("SIGNUP");
+                setErrorMessage(null);
+              }}
+              className={`py-2 px-3 rounded-lg border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                mode === "SIGNUP"
+                  ? "bg-black text-white border-black shadow-brutal-2xs"
+                  : "border-transparent text-black/60 hover:text-black"
+              }`}
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>SIGN UP</span>
+            </button>
+          </div>
+
+          {/* Form */}
+          <form onSubmit={handleSubmit} className="flex flex-col gap-3.5 font-mono text-xs">
+            
+            {/* Required Input 1: User ID */}
+            <div className="flex flex-col gap-1">
+              <label className="text-[11px] font-bold uppercase text-black/80 flex items-center justify-between">
+                <span>USER ID / IDENTIFIER:</span>
+                <span className="text-[10px] text-black/50 font-normal">Required</span>
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  required
+                  value={userId}
+                  onChange={(e) => setUserId(e.target.value)}
+                  placeholder="e.g. USR-DONOR-8821 or NGO-VIDARBHA-04"
+                  className="input-brutal pr-8 font-black"
+                />
+                <User className="w-4 h-4 text-black/40 absolute right-3 top-3 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Required Input 2: Email Address */}
+            <div className="flex flex-col gap-1">
+              <label className="text-[11px] font-bold uppercase text-black/80 flex items-center justify-between">
+                <span>EMAIL ADDRESS:</span>
+                <span className="text-[10px] text-black/50 font-normal">Required</span>
+              </label>
+              <div className="relative">
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="officer@organization.org"
+                  className="input-brutal pr-8 font-semibold"
+                />
+                <Mail className="w-4 h-4 text-black/40 absolute right-3 top-3 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Required Input 3: Password */}
+            <div className="flex flex-col gap-1">
+              <label className="text-[11px] font-bold uppercase text-black/80 flex items-center justify-between">
+                <span>PASSWORD:</span>
+                <span className="text-[10px] text-black/50 font-normal">Min. 6 chars</span>
+              </label>
+              <div className="relative">
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  className="input-brutal pr-8 font-mono"
+                />
+                <Lock className="w-4 h-4 text-black/40 absolute right-3 top-3 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Sign Up Additional Fields */}
+            {mode === "SIGNUP" && (
+              <div className="flex flex-col gap-1">
+                <label className="text-[11px] font-bold uppercase text-black/80">
+                  CONFIRM PASSWORD:
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="••••••••••••"
+                  className="input-brutal font-mono"
+                />
+              </div>
+            )}
+
+            {/* Required Role Selector: View as Donor vs. View as NGO */}
+            <div className="flex flex-col gap-1.5 pt-1">
+              <label className="text-[11px] font-bold uppercase text-black/80 flex items-center justify-between">
+                <span>LOCK SESSION ROLE:</span>
+                <span className="text-[10px] text-black/50">Locked for active session</span>
+              </label>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRole("DONOR");
+                    if (userId.startsWith("NGO-")) setUserId("USR-DONOR-8821");
+                  }}
+                  className={`p-3 rounded-xl border-2 text-left flex flex-col gap-1 cursor-pointer transition-all ${
+                    role === "DONOR"
+                      ? "bg-sage/40 border-black ring-2 ring-black shadow-brutal-sm"
+                      : "bg-white border-black/30 hover:border-black text-black/70"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <HeartHandshake className="w-4 h-4 text-emerald-800" />
+                    {role === "DONOR" && (
+                      <span className="bg-black text-white text-[9px] font-black px-1.5 py-0.2 rounded uppercase">
+                        ACTIVE
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-heading font-black text-xs text-black uppercase">
+                    VIEW AS DONOR
+                  </span>
+                  <span className="text-[10px] text-black/60 leading-tight">
+                    Fund &amp; Authorize Releases
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRole("NGO");
+                    if (userId.startsWith("USR-")) setUserId("NGO-VIDARBHA-04");
+                  }}
+                  className={`p-3 rounded-xl border-2 text-left flex flex-col gap-1 cursor-pointer transition-all ${
+                    role === "NGO"
+                      ? "bg-primary/40 border-black ring-2 ring-black shadow-brutal-sm"
+                      : "bg-white border-black/30 hover:border-black text-black/70"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <Building2 className="w-4 h-4 text-amber-800" />
+                    {role === "NGO" && (
+                      <span className="bg-black text-white text-[9px] font-black px-1.5 py-0.2 rounded uppercase">
+                        ACTIVE
+                      </span>
+                    )}
+                  </div>
+                  <span className="font-heading font-black text-xs text-black uppercase">
+                    VIEW AS NGO
+                  </span>
+                  <span className="text-[10px] text-black/60 leading-tight">
+                    Submit Field Work &amp; Proofs
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Error & Success Feedback Banners */}
+            {errorMessage && (
+              <div className="p-3 rounded-xl border-2 border-red-600 bg-red-50 text-red-950 flex items-center gap-2 font-mono text-xs animate-in fade-in duration-150">
+                <AlertCircle className="w-4 h-4 text-red-700 shrink-0" />
+                <span className="font-bold">{errorMessage}</span>
+              </div>
+            )}
+
+            {successMessage && (
+              <div className="p-3.5 rounded-xl border-2 border-emerald-600 bg-emerald-50 text-emerald-950 flex items-center gap-2 font-mono text-xs animate-in fade-in duration-150">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span className="font-bold">{successMessage}</span>
+              </div>
+            )}
+
+            {/* Submit Action Button */}
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="btn-brutal w-full py-3.5 mt-2 rounded-xl border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-sm uppercase flex items-center justify-center gap-2 shadow-brutal-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isSubmitting ? (
+                <>
+                  <RefreshCw className="w-4 h-4 animate-spin text-black" />
+                  <span>AUTHENTICATING SESSION...</span>
+                </>
+              ) : mode === "LOGIN" ? (
+                <>
+                  <span>SIGN IN AS {role} →</span>
+                  <ArrowRight className="w-4 h-4 text-black" />
+                </>
+              ) : (
+                <>
+                  <span>REGISTER {role} ACCOUNT →</span>
+                  <ArrowRight className="w-4 h-4 text-black" />
+                </>
+              )}
+            </button>
+          </form>
+
+          {/* One-Click Fast Demo Presets */}
+          <div className="pt-2 border-t-2 border-black/15 flex flex-col gap-2 font-mono text-xs">
+            <span className="text-[10px] uppercase font-black text-black/60 text-center">
+              ⚡ ONE-CLICK DEMO FILL &amp; TEST:
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleApplyPreset("DONOR", "donor@blackholeledger.org", "USR-DONOR-8821", "Public Donors Syndicate")}
+                className="btn-brutal px-2.5 py-1.5 rounded-lg border border-black bg-white hover:bg-sage/40 text-[10px] font-bold text-center cursor-pointer"
+              >
+                👤 Donor Demo
+              </button>
+              <button
+                type="button"
+                onClick={() => handleApplyPreset("NGO", "ops@vidarbhawater.org", "NGO-VIDARBHA-04", "Vidarbha Water Resilience Trust")}
+                className="btn-brutal px-2.5 py-1.5 rounded-lg border border-black bg-white hover:bg-primary/40 text-[10px] font-bold text-center cursor-pointer"
+              >
+                🏛️ NGO Demo
+              </button>
+            </div>
+          </div>
+
+        </div>
+
+        {/* Security & Purpose-Bound Guarantee Note */}
+        <div className="flex items-center justify-between text-center font-mono text-[10px] text-black/60 px-2">
+          <span>Zero Advance Leakage Guarantee</span>
+          <span>100% Locked Milestone Escrow</span>
+        </div>
+
+      </div>
+    </div>
+  );
+}

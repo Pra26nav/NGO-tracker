@@ -28,6 +28,10 @@ import {
   Cpu,
   Droplets,
   Search,
+  Camera,
+  Eye,
+  Bell,
+  Info,
 } from "lucide-react";
 
 export interface MilestoneState {
@@ -164,6 +168,7 @@ export default function TrancheMilestoneTestbed({
     vendor: string;
     timestamp: string;
   } | null>(null);
+  const [showFieldProofs, setShowFieldProofs] = useState<Record<number, boolean>>({});
 
   // Compute live breakdown
   const releasedMilestones = useMemo(() => milestones.filter((m) => m.isReleased), [milestones]);
@@ -260,7 +265,14 @@ export default function TrancheMilestoneTestbed({
         "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 
       // 3. Synchronize with global ledger context (decrements vault balance, increments releasedAmount)
-      ledger.releaseTranche(milestone.id, trancheEth, vendorName);
+      const pendingNotif = ledger.trancheNotifications.find(
+        (n) => n.tenderId === currentTender.tenderId && n.trancheId === milestone.id && n.status === "PENDING_DONOR_ACK"
+      );
+      if (pendingNotif) {
+        ledger.acknowledgeTrancheRelease(pendingNotif.id, currentTender.tenderId, milestone.id);
+      } else {
+        ledger.releaseTranche(milestone.id, trancheEth, vendorName);
+      }
 
       // 4. Update local milestone state
       setMilestones((prev) =>
@@ -673,6 +685,13 @@ export default function TrancheMilestoneTestbed({
             const milestoneEth = Number(((tenderCapEth * m.percentage) / 100).toFixed(4));
             const milestoneInr = Math.round(milestoneEth * 269280);
             const isReadyForRelease = m.workCompletedPct === 100 && !m.isReleased;
+            const userStakeInr = ledger.getUserTrancheContribution(currentTender.tenderId, m.id);
+            const hasContributed = userStakeInr > 0;
+            const trancheNotif = ledger.trancheNotifications.find(
+              (n) => n.tenderId === currentTender.tenderId && n.trancheId === m.id
+            );
+            const isPendingDonorAck = trancheNotif?.status === "PENDING_DONOR_ACK";
+            const isDonorAcknowledged = trancheNotif?.status === "ACKNOWLEDGED";
 
             return (
               <div
@@ -711,6 +730,17 @@ export default function TrancheMilestoneTestbed({
                           ? `${m.workCompletedPct}% IN PROGRESS`
                           : "LOCKED"}
                       </span>
+                      {ledger.isDonorView && (
+                        <span
+                          className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border border-black uppercase ${
+                            hasContributed
+                              ? "bg-primary text-black font-black"
+                              : "bg-neutral-100 text-black/60"
+                          }`}
+                        >
+                          {hasContributed ? `YOUR STAKE: ${formatInr(userStakeInr)}` : "VIEW-ONLY • NO STAKE"}
+                        </span>
+                      )}
                       <span className="text-[11px] text-black/60 font-bold uppercase truncate">
                         {m.category}
                       </span>
@@ -720,13 +750,23 @@ export default function TrancheMilestoneTestbed({
                     </h3>
                   </div>
 
-                  <div className="text-right shrink-0">
+                  <div className="text-right shrink-0 flex flex-col items-end gap-1">
                     <div className="font-heading font-black text-xl text-black">
                       {formatInr(milestoneInr)}
                     </div>
                     <div className="text-xs text-black/60 font-bold">
                       {m.percentage}% Tranche Allocation
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowFieldProofs((prev) => ({ ...prev, [m.id]: !prev[m.id] }))}
+                      className={`btn-tactile text-[10px] font-mono font-bold px-2 py-0.5 rounded border border-black cursor-pointer shadow-brutal-2xs transition-all flex items-center gap-1 ${
+                        showFieldProofs[m.id] ? "bg-black text-white" : "bg-white hover:bg-sage text-black"
+                      }`}
+                    >
+                      <Camera className="w-3 h-3 text-emerald-600" />
+                      <span>{showFieldProofs[m.id] ? "HIDE FIELD PROOFS" : `VIEW FIELD PROOFS (${m.deliverables?.length || 2})`}</span>
+                    </button>
                   </div>
                 </div>
 
@@ -823,6 +863,29 @@ export default function TrancheMilestoneTestbed({
                   </div>
                 </div>
 
+                {/* Collapsible Field Proof Deliverables Grid */}
+                {showFieldProofs[m.id] && (
+                  <div className="p-3.5 rounded-xl bg-white border-2 border-black flex flex-col gap-2 shadow-brutal-2xs animate-in fade-in duration-150">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-heading font-black text-black uppercase flex items-center gap-1.5">
+                        <Camera className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>FIELD PROOF EVIDENCE ({m.deliverables?.length || 2} DELIVERABLES)</span>
+                      </span>
+                      <span className="text-[10px] font-mono font-bold text-emerald-900 bg-emerald-100 border border-emerald-400 px-2 py-0.5 rounded">
+                        GEOTAGGED AUDIT
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-1.5 font-mono text-[11px] text-black/80">
+                      {(m.deliverables || ["450ft Rotary Drilling Log", "200mm Heavy-Gauge PVC Casing Geotagged Photo"]).map((deliv, idx) => (
+                        <div key={idx} className="flex items-center gap-2 bg-neutral-50 p-2 rounded-lg border border-black/20">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span className="font-bold">{deliv}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Tranche Release Execution Button or Settled State */}
                 <div className="pt-2 mt-auto border-t border-black/10">
                   {m.isReleased ? (
@@ -830,7 +893,11 @@ export default function TrancheMilestoneTestbed({
                       <div className="flex items-center justify-between">
                         <span className="text-emerald-950 font-heading font-black text-xs uppercase flex items-center gap-1.5">
                           <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-                          <span>RELEASED &amp; SENT TO VENDOR</span>
+                          <span>
+                            {ledger.isDonorView && hasContributed
+                              ? `✅ RELEASE AUTHORIZED BY DONOR (Your Stake: ${formatInr(userStakeInr)})`
+                              : "RELEASED & SENT TO VENDOR"}
+                          </span>
                         </span>
                         <span className="text-[10px] font-bold text-emerald-800">
                           {m.releasedAt ? m.releasedAt.slice(0, 16) : "Settled"}
@@ -862,6 +929,45 @@ export default function TrancheMilestoneTestbed({
                         </div>
                       )}
                     </div>
+                  ) : ledger.isDonorView ? (
+                    !hasContributed ? (
+                      <div className="p-3 rounded-lg border border-black/20 bg-neutral-100 text-[11px] font-mono text-black/70 flex items-center gap-2">
+                        <Info className="w-4 h-4 text-black/50 shrink-0" />
+                        <span>ℹ️ No contribution in Tranche #{m.id} — view-only. Only contributing donors can acknowledge work and authorize payment release.</span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={!isReadyForRelease || activeReleasingId === m.id || isFrozen}
+                        onClick={() => handleExecuteRelease(m)}
+                        className={`btn-brutal w-full py-3.5 rounded-xl text-xs sm:text-sm font-heading font-black uppercase flex items-center justify-center gap-2 transition-all shadow-brutal ${
+                          isReadyForRelease && !isFrozen
+                            ? "bg-emerald-500 hover:bg-emerald-400 text-black cursor-pointer"
+                            : "bg-gray-100 text-black/40 border-2 border-black/30 cursor-not-allowed opacity-60"
+                        }`}
+                      >
+                        {activeReleasingId === m.id ? (
+                          <>
+                            <RefreshCw className="w-4 h-4 animate-spin text-black" />
+                            <span>AUTHORIZING DONOR RELEASE &amp; PAYOUT...</span>
+                          </>
+                        ) : isReadyForRelease ? (
+                          <>
+                            <CheckCircle2 className="w-4 h-4 text-black" />
+                            <span>ACKNOWLEDGE WORK &amp; RELEASE TO VENDOR ({formatInr(milestoneInr)})</span>
+                          </>
+                        ) : (
+                          <>
+                            <Lock className="w-3.5 h-3.5 text-black/40" />
+                            <span>
+                              {m.workCompletedPct < 100
+                                ? `RELEASE LOCKED (${m.workCompletedPct}% WORK)`
+                                : "GATED BY MILESTONE PROOF"}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    )
                   ) : (
                     <button
                       type="button"

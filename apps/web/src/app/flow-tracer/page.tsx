@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useLedger, LedgerTransaction } from "@/context/ledger-context";
 import { ethToInr, formatInr } from "@/lib/currency";
+import { BankHashLedgerModal } from "@/components/BankHashLedgerModal";
 import {
   ShieldAlert,
   ShieldCheck,
@@ -28,6 +29,7 @@ import {
   AlertOctagon,
   Clock,
   Sparkles,
+  Hash,
 } from "lucide-react";
 
 interface ProofDetail {
@@ -179,9 +181,10 @@ function FlowTracerInner() {
   const [searchHousehold, setSearchHousehold] = useState<string>("");
   const [verifiedBeneficiary, setVerifiedBeneficiary] = useState<Beneficiary | null>(null);
   const [proofModalOpen, setProofModalOpen] = useState<boolean>(false);
+  const [statementModalOpen, setStatementModalOpen] = useState<boolean>(false);
 
-  // View Navigation: "EXPLORER" (Etherscan split cards) | "DAG" (5-Hop pipeline) | "ZK" (Beneficiary shield) | "COMBINED" (All)
-  const [activeViewTab, setActiveViewTab] = useState<"EXPLORER" | "DAG" | "ZK" | "COMBINED">("EXPLORER");
+  // View Navigation: "EXPLORER" (Etherscan split cards) | "DAG" (5-Hop pipeline) | "ZK" (Beneficiary shield) | "COMBINED" (All) | "STATEMENT" (Bank Hash Ledger)
+  const [activeViewTab, setActiveViewTab] = useState<"EXPLORER" | "DAG" | "ZK" | "COMBINED" | "STATEMENT">("EXPLORER");
 
   // Interactive Inspectors
   const [movementFilter, setMovementFilter] = useState<"ALL" | "DEPOSITS" | "DISBURSEMENTS" | "ALERTS">("ALL");
@@ -814,13 +817,23 @@ function FlowTracerInner() {
               </span>
             </div>
 
-            <button
-              onClick={ledger.toggleRole}
-              className="btn-brutal bg-white hover:bg-sage text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5"
-            >
-              <span>PORTAL: {ledger.activeRole === "DONOR" ? "DONOR VIEW (ACTIVE)" : "NGO OPERATIONS (ACTIVE)"}</span>
-              <span className="text-[10px] opacity-70">SWITCH ⇄</span>
-            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                onClick={() => setStatementModalOpen(true)}
+                className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>BANK HASH STATEMENT & PDF</span>
+              </button>
+
+              <button
+                onClick={ledger.toggleRole}
+                className="btn-brutal bg-white hover:bg-sage text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5"
+              >
+                <span>PORTAL: {ledger.activeRole === "DONOR" ? "DONOR VIEW (ACTIVE)" : "NGO OPERATIONS (ACTIVE)"}</span>
+                <span className="text-[10px] opacity-70">SWITCH ⇄</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-baseline justify-between gap-4">
@@ -987,6 +1000,19 @@ function FlowTracerInner() {
             </button>
 
             <button
+              onClick={() => setActiveViewTab("STATEMENT")}
+              className={`px-3.5 py-1.5 rounded-lg font-heading font-black text-xs uppercase tracking-tight flex items-center gap-2 transition-all ${
+                activeViewTab === "STATEMENT"
+                  ? "bg-charcoal text-white shadow-brutal-xs"
+                  : "text-black hover:bg-sage/40"
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5 text-primary" />
+              <span>BANK HASH STATEMENT</span>
+              <span className="text-[10px] px-1.5 py-0.2 rounded font-mono bg-yellow-400 text-black font-extrabold">PDF</span>
+            </button>
+
+            <button
               onClick={() => setActiveViewTab("COMBINED")}
               className={`px-3 py-1.5 rounded-lg font-heading font-black text-xs uppercase tracking-tight flex items-center gap-1.5 transition-all ${
                 activeViewTab === "COMBINED"
@@ -996,6 +1022,14 @@ function FlowTracerInner() {
             >
               <span>SHOW ALL</span>
             </button>
+
+            <Link
+              href="/transactions"
+              className="px-3.5 py-1.5 rounded-lg font-heading font-black text-xs uppercase tracking-tight flex items-center gap-1.5 transition-all bg-primary hover:bg-black hover:text-white text-black border-2 border-black shadow-brutal-2xs"
+            >
+              <Hash className="w-3.5 h-3.5" />
+              <span>LIVE HASHING WINDOW →</span>
+            </Link>
           </div>
 
           <div className="flex items-center gap-2 font-mono text-[11px] font-bold">
@@ -1008,6 +1042,17 @@ function FlowTracerInner() {
             </span>
           </div>
         </div>
+
+        {/* ── DEDICATED BANK HASH STATEMENT & PDF SECTION (WHEN SELECTED) ── */}
+        {activeViewTab === "STATEMENT" && (
+          <div className="w-full animate-in fade-in duration-200">
+            <BankHashLedgerModal
+              isOpen={true}
+              onClose={() => setActiveViewTab("EXPLORER")}
+              embedded={true}
+            />
+          </div>
+        )}
 
         {/* ── TWO-COLUMN ESCROW LEDGER EXPLORER (ETHERSCAN-STYLE SPLIT CARDS) ── */}
         {(activeViewTab === "EXPLORER" || activeViewTab === "COMBINED") && (
@@ -1703,6 +1748,12 @@ function FlowTracerInner() {
           </div>
         </div>
       )}
+
+      {/* ── Bank Hash Ledger Statement Modal Window ── */}
+      <BankHashLedgerModal
+        isOpen={statementModalOpen}
+        onClose={() => setStatementModalOpen(false)}
+      />
     </div>
   );
 }

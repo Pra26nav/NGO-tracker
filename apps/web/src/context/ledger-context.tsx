@@ -7,8 +7,20 @@ import React, {
   useEffect,
   useCallback,
   useRef,
+  useMemo,
 } from "react";
 import seedData from "@/data/campaign-seed.json";
+import {
+  checkBackendHealth,
+  syncLogin,
+  syncBankProfile,
+  fetchUserActivity,
+  syncUserActivity,
+  fetchHashLedger,
+  syncHashLedgerEntry,
+  syncNotification,
+  syncReadNotification,
+} from "@/lib/api-sync";
 
 /* ────────────────────────────────────────────────────────────
    Data Types
@@ -163,7 +175,237 @@ export interface UsedBillRefMeta {
   timestamp: string;
 }
 
+export type HashLedgerEntryType = "DONOR_PAYMENT" | "TRANCHE_RELEASE" | "BLOCKED_MALPRACTICE";
+
+export interface HashLedgerEntry {
+  id: string;
+  timestamp: string;
+  type: HashLedgerEntryType;
+  title: string;
+  tenderLabel: string;
+  trancheLabel: string;
+  counterparty: string;
+  amountInr: number;
+  hash: string;
+  status: "SETTLED" | "DISBURSED" | "BLOCKED_FROZEN" | "REJECTED_DUPLICATE";
+  note: string;
+  rail?: string;
+  utrNumber?: string | null;
+  purpose?: string;
+  date?: string;
+  ngoName?: string;
+}
+
+export interface WatchlistItem {
+  tenderId: number;
+  title: string;
+  category: string;
+  targetInr: number;
+  remainingInr: number;
+  percentage: number;
+  viewedAt: string;
+}
+
+export interface FundedProjectRecord {
+  id: string;
+  tenderId: number;
+  tenderTitle: string;
+  trancheId?: number;
+  trancheName?: string;
+  amountInr: number;
+  amountEth: number;
+  rail: string;
+  txHash: string;
+  utrNumber?: string;
+  fundedAt: string;
+  donorName?: string;
+  status: "LOCKED_IN_ESCROW" | "RELEASED";
+}
+
+export const DEFAULT_HASH_LEDGER_ENTRIES: HashLedgerEntry[] = [
+  {
+    id: "HL-TX-2024-001",
+    timestamp: "2024-02-14 09:30:15 UTC",
+    type: "DONOR_PAYMENT",
+    title: "Institutional Escrow Inflow • Rural Borewell Infrastructure",
+    tenderLabel: "Tender #1: Wardha Deep Borewell Drilling",
+    trancheLabel: "Tranche 1: Mobilization & Hydrogeological Survey",
+    counterparty: "Tata Philanthropic Trust (UTR: HDFC99018274)",
+    amountInr: 1346400,
+    hash: "0x8a92f1b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6",
+    status: "SETTLED",
+    note: "FCRA Institutional RTGS deposit earmarked for community water commons.",
+    rail: "WIRE",
+    utrNumber: "HDFC99018274",
+    purpose: "Wardha Deep Borewell Drilling",
+    date: "2024-02-14",
+    ngoName: "Vidarbha Water Resilience Trust",
+  },
+  {
+    id: "HL-TX-2024-002",
+    timestamp: "2024-02-15 14:12:40 UTC",
+    type: "DONOR_PAYMENT",
+    title: "Direct Public Escrow Inflow • Aquifer Sounding Allocation",
+    tenderLabel: "Tender #1: Wardha Deep Borewell Drilling",
+    trancheLabel: "Tranche 1: Mobilization & Hydrogeological Survey",
+    counterparty: "Sudha Murthy Foundation (UTR: ICIC44018291)",
+    amountInr: 1346400,
+    hash: "0x4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e",
+    status: "SETTLED",
+    note: "Zero-gas relayer instant escrow settlement. 100% principal locked to Tender #1.",
+    rail: "UPI",
+    utrNumber: "ICIC44018291",
+    purpose: "Wardha Deep Borewell Drilling",
+    date: "2024-02-15",
+    ngoName: "Vidarbha Water Resilience Trust",
+  },
+  {
+    id: "HL-TX-2024-003",
+    timestamp: "2024-02-22 17:45:00 UTC",
+    type: "TRANCHE_RELEASE",
+    title: "Tranche 1 Hydrogeological Milestone Disbursement",
+    tenderLabel: "Tender #1: Wardha Deep Borewell Drilling",
+    trancheLabel: "Tranche 1: Mobilization & Hydrogeological Survey",
+    counterparty: "Maharashtra Certified Infrastructure Vendor (GSTIN-27VWW001Z)",
+    amountInr: 2692800,
+    hash: "0x5e19f2bb0088aa9911cc22dd33445566778899aabbccddeeff00112233445566",
+    status: "DISBURSED",
+    note: "Milestone proof & resistivity sounding signoff verified. 100% disbursed to vendor account.",
+    rail: "BANK_TRANSFER",
+    purpose: "Hydrogeological Survey & Resistivity Sounding",
+    date: "2024-02-22",
+    ngoName: "Maharashtra Jal Sansthan",
+  },
+  {
+    id: "HL-TX-2024-004",
+    timestamp: "2024-03-18 11:20:10 UTC",
+    type: "BLOCKED_MALPRACTICE",
+    title: "Malpractice Intercept: Duplicate SHA-256 Bill Hash Blocked",
+    tenderLabel: "Tender #2: Solar Submersible Pumps",
+    trancheLabel: "Tranche 1: Pump Procurement",
+    counterparty: "Maharashtra Borewell & PVC Supply Co. (Attempted Submission)",
+    amountInr: 2692800,
+    hash: "0x3b890f5c1d72aa68329b31d4e08210375a004b901a8df9e874100c82fb1294a1",
+    status: "REJECTED_DUPLICATE",
+    note: "SHA-256 duplicate collision detected! Re-use of Ward 4 Aquifer Survey Signoff from Tender #1 blocked.",
+    rail: "ESCROW_GATE",
+    purpose: "Solar Submersible Pumps & Panels",
+    date: "2024-03-18",
+    ngoName: "WaterAid Rural Commons Directorate",
+  },
+  {
+    id: "HL-TX-2024-005",
+    timestamp: "2024-04-05 10:15:30 UTC",
+    type: "DONOR_PAYMENT",
+    title: "HDPE Storage & Pipelined Distribution Escrow Deposit",
+    tenderLabel: "Tender #3: Storage Tanks & Distribution",
+    trancheLabel: "Tranche 1: Tank Foundations",
+    counterparty: "Azim Premji Philanthropic Initiatives (UTR: KKBK09182736)",
+    amountInr: 2500000,
+    hash: "0x1c84f93a77bd21e58290abcc00112233445566778899aabbccddeeff00112233",
+    status: "SETTLED",
+    note: "Earmarked grant for gravity-fed potable tap connectivity across 142 households.",
+    rail: "WIRE",
+    utrNumber: "KKBK09182736",
+    purpose: "HDPE Storage & Pipelined Distribution",
+    date: "2024-04-05",
+    ngoName: "WaterAid Rural Commons Directorate",
+  },
+  {
+    id: "HL-TX-2024-006",
+    timestamp: "2024-05-12 16:20:00 UTC",
+    type: "DONOR_PAYMENT",
+    title: "Village Water Quality Testing & Fluoride Filtration",
+    tenderLabel: "Tender #4: Water Testing Lab & Remediation",
+    trancheLabel: "Tranche 1: Lab Instrumentation",
+    counterparty: "Infosys Foundation Sustainable Jal Fund (UTR: SBI99281726)",
+    amountInr: 1500000,
+    hash: "0x9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b",
+    status: "SETTLED",
+    note: "Spectrophotometer & portable field testing kits for heavy metals and nitrates.",
+    rail: "UPI",
+    utrNumber: "SBI99281726",
+    purpose: "Water Quality & Fluoride Testing",
+    date: "2024-05-12",
+    ngoName: "Maharashtra GSDA Groundwater Agency",
+  },
+];
+
+export interface TrancheDonorNotification {
+  id: string;
+  tenderId: number;
+  trancheId: number;
+  trancheTitle: string;
+  proofHash: string;
+  fileName: string;
+  timestamp: string;
+  status: "PENDING_DONOR_ACK" | "ACKNOWLEDGED";
+  claimedAmountInr: number;
+  amountInr?: number;
+  vendorName: string;
+  evidenceFileName?: string;
+  evidenceTitle?: string;
+  acknowledgedAt?: string;
+  acknowledgedByDonorId?: string;
+  acknowledgedTxHash?: string;
+  previewUrl?: string;
+}
+
+export const DEFAULT_USER_TRANCHE_CONTRIBUTIONS: Record<string, number> = {
+  "4-1": 50000,
+  "4-2": 25000,
+  "1-1": 50000,
+  "2-1": 10000,
+};
+
+export const DEFAULT_TRANCHE_NOTIFICATIONS: TrancheDonorNotification[] = [
+  {
+    id: "NOTIF-T4-TR2-001",
+    tenderId: 4,
+    trancheId: 2,
+    trancheTitle: "Tranche #2: Heavy Material Sourcing & Borewell Casing Drilling",
+    proofHash: "0x6a11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233",
+    fileName: "Wardha_Cluster4_Borewell_Casing_Drilling_Signoff.jpg",
+    timestamp: "2026-10-27 12:30:00 UTC",
+    status: "PENDING_DONOR_ACK",
+    claimedAmountInr: 4039200,
+    vendorName: "Maharashtra Borewell & PVC Supply Co. (GSTIN-27WATER9988Z)",
+  },
+];
+
 export const DEFAULT_TRANCHE_PROOFS: TrancheProofRecord[] = [
+  {
+    id: "PRF-INIT-T1-001",
+    tenderId: 1,
+    trancheId: 1,
+    stageName: "Tranche 1: Borewell Hydrogeological Sounding & Ward 4 Aquifer Survey",
+    proofType: "PROGRESS_IMAGE",
+    fileName: "Ward4_Aquifer_Resistivity_Sounding_Signoff.png",
+    fileSizeBytes: 2890000,
+    sha256Hash: "0x3b890f5c1d72aa68329b31d4e08210375a004b901a8df9e874100c82fb1294a1",
+    billReference: "INV-2024-MH-T1-001",
+    claimedAmountInr: 2692800,
+    claimedAmountEth: 10.0,
+    vendorName: "Maharashtra Certified Infrastructure Vendor",
+    timestamp: "2024-02-18 11:20:00 UTC",
+    status: "VERIFIED",
+  },
+  {
+    id: "PRF-INIT-T1-002",
+    tenderId: 1,
+    trancheId: 1,
+    stageName: "Tranche 1: Ward 4 Hydrogeological Survey Invoice",
+    proofType: "BILL_INVOICE",
+    fileName: "Hydrogeological_Survey_Final_Invoice.pdf",
+    fileSizeBytes: 1420000,
+    sha256Hash: "0x1d5e7a9b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7",
+    billReference: "INV-2024-MH-T1-002",
+    claimedAmountInr: 2692800,
+    claimedAmountEth: 10.0,
+    vendorName: "Maharashtra Certified Infrastructure Vendor",
+    timestamp: "2024-02-20 16:05:00 UTC",
+    status: "VERIFIED",
+  },
   {
     id: "PRF-INIT-001",
     tenderId: 4,
@@ -199,6 +441,20 @@ export const DEFAULT_TRANCHE_PROOFS: TrancheProofRecord[] = [
 ];
 
 export const DEFAULT_USED_PROOF_HASHES: Record<string, UsedProofHashMeta> = {
+  "0x3b890f5c1d72aa68329b31d4e08210375a004b901a8df9e874100c82fb1294a1": {
+    tenderId: 1,
+    trancheId: 1,
+    fileName: "Ward4_Aquifer_Resistivity_Sounding_Signoff.png",
+    timestamp: "2024-02-18 11:20:00 UTC",
+    billReference: "INV-2024-MH-T1-001",
+  },
+  "0x1d5e7a9b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7": {
+    tenderId: 1,
+    trancheId: 1,
+    fileName: "Hydrogeological_Survey_Final_Invoice.pdf",
+    timestamp: "2024-02-20 16:05:00 UTC",
+    billReference: "INV-2024-MH-T1-002",
+  },
   "0x7f9a88c2419a4e21b8f0471c9d648210375a004b901a8df9e874100c82fb1294": {
     tenderId: 4,
     trancheId: 1,
@@ -216,6 +472,18 @@ export const DEFAULT_USED_PROOF_HASHES: Record<string, UsedProofHashMeta> = {
 };
 
 export const DEFAULT_USED_BILL_REFERENCES: Record<string, UsedBillRefMeta> = {
+  "INV-2024-MH-T1-001": {
+    tenderId: 1,
+    trancheId: 1,
+    hash: "0x3b890f5c1d72aa68329b31d4e08210375a004b901a8df9e874100c82fb1294a1",
+    timestamp: "2024-02-18 11:20:00 UTC",
+  },
+  "INV-2024-MH-T1-002": {
+    tenderId: 1,
+    trancheId: 1,
+    hash: "0x1d5e7a9b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7",
+    timestamp: "2024-02-20 16:05:00 UTC",
+  },
   "INV-2024-GSDA-001": {
     tenderId: 4,
     trancheId: 1,
@@ -231,6 +499,17 @@ export const DEFAULT_USED_BILL_REFERENCES: Record<string, UsedBillRefMeta> = {
 };
 
 export type UserRole = "DONOR" | "NGO";
+
+export interface UserSession {
+  userId: string;
+  email: string;
+  role: UserRole;
+  fullName?: string;
+  organizationName?: string;
+  isAuthenticated: boolean;
+  isVerified: boolean;
+  loggedInAt: string;
+}
 
 export const TOTAL_BUDGET_TARGET_ETH = 50.0;
 export const TOTAL_BUDGET_TARGET_INR = 13464000.0;
@@ -313,7 +592,19 @@ export function getCanonicalTranches(targetInr: number = TOTAL_BUDGET_TARGET_INR
 }
 
 export interface LedgerContextValue {
+  session: UserSession | null;
+  isAuthenticated: boolean;
+  login: (params: {
+    email: string;
+    userId: string;
+    role: UserRole;
+    fullName?: string;
+    organizationName?: string;
+  }) => void;
+  logout: () => void;
   activeRole: UserRole;
+  isNgoView: boolean;
+  isDonorView: boolean;
   setActiveRole: (role: UserRole) => void;
   toggleRole: () => void;
   totalDonated: number;
@@ -435,6 +726,56 @@ export interface LedgerContextValue {
     record: TrancheProofRecord;
   };
   dismissMalpracticeAlert: () => void;
+  hashLedgerEntries: HashLedgerEntry[];
+  recordHashLedgerEntry: (
+    entry: Omit<HashLedgerEntry, "id" | "timestamp"> & {
+      id?: string;
+      timestamp?: string;
+    }
+  ) => HashLedgerEntry;
+  userTrancheContributions: Record<string, number>;
+  trancheNotifications: TrancheDonorNotification[];
+  getUserTrancheContribution: (tenderId: number, trancheId: number) => number;
+  hasContributedToTranche: (tenderId: number, trancheId: number) => boolean;
+  recordTrancheContribution: (tenderId: number, trancheId: number, amountInr: number) => void;
+  acknowledgeTrancheRelease: (notificationId: string, tenderId: number, trancheId: number) => {
+    success: boolean;
+    txHash: string;
+    notification?: TrancheDonorNotification;
+  };
+  isUserVerified: boolean;
+  setIsUserVerified: (verified: boolean) => void;
+  toggleUserVerification: () => void;
+  readNotificationIds: string[];
+  markAllNotificationsRead: () => void;
+  markNotificationRead: (id: string) => void;
+  isBankModalOpen: boolean;
+  setIsBankModalOpen: (open: boolean) => void;
+  isSettingsModalOpen: boolean;
+  setIsSettingsModalOpen: (open: boolean) => void;
+  watchlist: WatchlistItem[];
+  viewedProjectIds: number[];
+  addToWatchlist: (item: {
+    tenderId: number;
+    title: string;
+    category?: string;
+    targetInr: number;
+    remainingInr: number;
+    percentage?: number;
+  }) => void;
+  removeFromWatchlist: (tenderId: number) => void;
+  clearWatchlist: () => void;
+  fundedProjects: FundedProjectRecord[];
+  recordFundedProject: (
+    record: Omit<FundedProjectRecord, "id" | "fundedAt"> & { id?: string; fundedAt?: string }
+  ) => FundedProjectRecord;
+  clearFundedProjects: () => void;
+  backendHealth: {
+    online: boolean;
+    mongodbConnected: boolean;
+    dbName?: string;
+    mode?: string;
+  };
 }
 
 export interface UserProfile {
@@ -819,15 +1160,104 @@ const INITIAL_TRANSACTIONS: LedgerTransaction[] = [
 const LedgerContext = createContext<LedgerContextValue | null>(null);
 
 export function LedgerProvider({ children }: { children: React.ReactNode }) {
-  // Global Switchable Interface Role (DONOR vs NGO)
+  // User Session & Authentication State
+  const [session, setSession] = useState<UserSession | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+
+  // Global Locked Interface Role (DONOR vs NGO)
   const [activeRole, setActiveRoleState] = useState<UserRole>("DONOR");
+
+  // Backend & MongoDB Atlas Connectivity State
+  const [backendHealth, setBackendHealth] = useState<{
+    online: boolean;
+    mongodbConnected: boolean;
+    dbName?: string;
+    mode?: string;
+  }>({ online: false, mongodbConnected: false });
+
+  useEffect(() => {
+    checkBackendHealth().then((h) => {
+      setBackendHealth(h);
+    });
+  }, []);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
+      try {
+        const savedSession = localStorage.getItem("bhl_session");
+        if (savedSession) {
+          const parsed: UserSession = JSON.parse(savedSession);
+          if (parsed && parsed.userId && parsed.isAuthenticated) {
+            setSession(parsed);
+            setIsAuthenticated(true);
+            setActiveRoleState(parsed.role || "DONOR");
+            setIsUserVerified(true);
+            return;
+          }
+        }
+      } catch {}
       const saved = localStorage.getItem("bhl_user_role");
       if (saved === "DONOR" || saved === "NGO") {
         setActiveRoleState(saved as UserRole);
       }
+    }
+  }, []);
+
+  const login = useCallback(
+    (params: {
+      email: string;
+      userId: string;
+      role: UserRole;
+      fullName?: string;
+      organizationName?: string;
+    }) => {
+      const trimmedUserId = params.userId.trim() || `USR-${params.role}-${Date.now().toString().slice(-4)}`;
+      const trimmedEmail = params.email.trim();
+      const newSession: UserSession = {
+        userId: trimmedUserId,
+        email: trimmedEmail,
+        role: params.role,
+        fullName: params.fullName || (params.role === "DONOR" ? "Verified Contributor" : "Implementing Agency Officer"),
+        organizationName: params.organizationName || (params.role === "DONOR" ? "Individual Donors Consortium" : "Vidarbha Water Resilience Trust"),
+        isAuthenticated: true,
+        isVerified: true,
+        loggedInAt: new Date().toISOString(),
+      };
+      setSession(newSession);
+      setIsAuthenticated(true);
+      setActiveRoleState(params.role);
+      setIsUserVerified(true);
+
+      // Asynchronously sync login to verifier-api / MongoDB Atlas
+      syncLogin({
+        userId: trimmedUserId,
+        email: trimmedEmail,
+        role: params.role,
+        fullName: newSession.fullName,
+        organizationName: newSession.organizationName,
+      });
+
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("bhl_session", JSON.stringify(newSession));
+          localStorage.setItem("bhl_user_role", params.role);
+          localStorage.setItem("bhl_user_verified", "true");
+        } catch {}
+      }
+    },
+    []
+  );
+
+  const logout = useCallback(() => {
+    setSession(null);
+    setIsAuthenticated(false);
+    setIsUserVerified(false);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.removeItem("bhl_session");
+        localStorage.removeItem("bhl_user_role");
+        localStorage.setItem("bhl_user_verified", "false");
+      } catch {}
     }
   }, []);
 
@@ -891,6 +1321,78 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [usedBillReferences, setUsedBillReferences] = useState<Record<string, UsedBillRefMeta>>(DEFAULT_USED_BILL_REFERENCES);
   const [malpracticeAlert, setMalpracticeAlert] = useState<MalpracticeAlert | null>(null);
 
+  // Live Bank Hash Ledger entries
+  const [hashLedgerEntries, setHashLedgerEntries] = useState<HashLedgerEntry[]>(DEFAULT_HASH_LEDGER_ENTRIES);
+
+  useEffect(() => {
+    fetchHashLedger().then((entries) => {
+      if (entries && Array.isArray(entries) && entries.length > 0) {
+        setHashLedgerEntries((prev) => {
+          const existingIds = new Set(prev.map((e) => e.id));
+          const newEntries = entries.filter((e: any) => !existingIds.has(e.id));
+          if (newEntries.length === 0) return prev;
+          return [...newEntries, ...prev];
+        });
+      }
+    });
+  }, []);
+
+  const recordHashLedgerEntry = useCallback(
+    (
+      entry: Omit<HashLedgerEntry, "id" | "timestamp"> & {
+        id?: string;
+        timestamp?: string;
+      }
+    ): HashLedgerEntry => {
+      const nowStr = new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC";
+      const dateStr = entry.date || (entry.timestamp ? entry.timestamp.split(" ")[0] : new Date().toISOString().split("T")[0]);
+      const purposeStr = entry.purpose || (entry.tenderLabel ? (entry.tenderLabel.includes(":") ? entry.tenderLabel.split(":")[1]?.trim() : entry.tenderLabel) : entry.title || "Rural Water Infrastructure");
+      const ngoNameStr = entry.ngoName || "Vidarbha Water Resilience Trust";
+      const fullEntry: HashLedgerEntry = {
+        ...entry,
+        id: entry.id || `HL-TX-${Date.now().toString().slice(-4)}`,
+        timestamp: entry.timestamp || nowStr,
+        date: dateStr,
+        purpose: purposeStr,
+        ngoName: ngoNameStr,
+      };
+      setHashLedgerEntries((prev) => [fullEntry, ...prev]);
+      syncHashLedgerEntry(fullEntry);
+      return fullEntry;
+    },
+    []
+  );
+
+  // Tranche-specific donor contributions tracking (keyed by `${tenderId}-${trancheId}`)
+  const [userTrancheContributions, setUserTrancheContributions] = useState<Record<string, number>>(DEFAULT_USER_TRANCHE_CONTRIBUTIONS);
+
+  // Tranche donor notifications
+  const [trancheNotifications, setTrancheNotifications] = useState<TrancheDonorNotification[]>(DEFAULT_TRANCHE_NOTIFICATIONS);
+
+  const getUserTrancheContribution = useCallback((tenderId: number, trancheId: number): number => {
+    return userTrancheContributions[`${tenderId}-${trancheId}`] || 0;
+  }, [userTrancheContributions]);
+
+  const hasContributedToTranche = useCallback((tenderId: number, trancheId: number): boolean => {
+    return (userTrancheContributions[`${tenderId}-${trancheId}`] || 0) > 0;
+  }, [userTrancheContributions]);
+
+  const recordTrancheContribution = useCallback((tenderId: number, trancheId: number, amountInr: number) => {
+    setUserTrancheContributions((prev) => {
+      const key = `${tenderId}-${trancheId}`;
+      const next = {
+        ...prev,
+        [key]: (prev[key] || 0) + amountInr,
+      };
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("bhl_user_tranche_contributions", JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+  }, []);
+
   // Dynamic user / donor account profile state (defaults to unlinked / guest)
   const [userProfile, setUserProfile] = useState<UserProfile>({
     name: "",
@@ -901,6 +1403,275 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     isLinked: false,
     isSaved: false,
   });
+
+  // Verified user status and read notifications state
+  const [isUserVerified, setIsUserVerified] = useState<boolean>(true);
+  const [readNotificationIds, setReadNotificationIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const savedVerified = localStorage.getItem("bhl_user_verified");
+        if (savedVerified !== null) {
+          setIsUserVerified(savedVerified === "true");
+        }
+        const savedRead = localStorage.getItem("bhl_read_notifications");
+        if (savedRead) {
+          setReadNotificationIds(JSON.parse(savedRead));
+        }
+      } catch {}
+    }
+  }, []);
+
+  const [isBankModalOpen, setIsBankModalOpen] = useState(false);
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+
+  // ── WATCHLIST (VIEWED PROJECTS) - TRUE EMPTY BY DEFAULT ──────
+  const [watchlist, setWatchlist] = useState<WatchlistItem[]>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("bhl_watchlist");
+        if (saved) return JSON.parse(saved);
+      } catch {}
+    }
+    return [];
+  });
+
+  // Sync user activity (watchlist & funded) from MongoDB / verifier-api on active session
+  useEffect(() => {
+    if (session?.userId) {
+      fetchUserActivity(session.userId).then((act) => {
+        if (act) {
+          if (act.watchlist && Array.isArray(act.watchlist) && act.watchlist.length > 0) {
+            setWatchlist(act.watchlist);
+          }
+          if (act.funded && Array.isArray(act.funded) && act.funded.length > 0) {
+            setFundedProjects(act.funded);
+          }
+        }
+      });
+    }
+  }, [session?.userId]);
+
+  const viewedProjectIds = useMemo(() => {
+    return watchlist.map((w) => w.tenderId);
+  }, [watchlist]);
+
+  const addToWatchlist = useCallback(
+    (item: {
+      tenderId: number;
+      title: string;
+      category?: string;
+      targetInr: number;
+      remainingInr: number;
+      percentage?: number;
+    }) => {
+      setWatchlist((prev) => {
+        if (prev.some((w) => w.tenderId === item.tenderId)) {
+          const updated = prev.map((w) =>
+            w.tenderId === item.tenderId
+              ? {
+                  ...w,
+                  remainingInr: item.remainingInr,
+                  percentage: item.percentage ?? w.percentage,
+                  viewedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+                }
+              : w
+          );
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.setItem("bhl_watchlist", JSON.stringify(updated));
+            } catch {}
+          }
+          if (session?.userId) {
+            syncUserActivity(session.userId, { watchlist: updated });
+          }
+          return updated;
+        }
+
+        const newItem: WatchlistItem = {
+          tenderId: item.tenderId,
+          title: item.title,
+          category: item.category || "Rural Water Infrastructure",
+          targetInr: item.targetInr,
+          remainingInr: item.remainingInr,
+          percentage:
+            item.percentage ??
+            Math.max(
+              0,
+              Math.min(
+                100,
+                Math.round(((item.targetInr - item.remainingInr) / (item.targetInr || 1)) * 100)
+              )
+            ),
+          viewedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        };
+        const updated = [newItem, ...prev];
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("bhl_watchlist", JSON.stringify(updated));
+          } catch {}
+        }
+        if (session?.userId) {
+          syncUserActivity(session.userId, { watchlist: updated });
+        }
+        return updated;
+      });
+    },
+    [session?.userId]
+  );
+
+  const removeFromWatchlist = useCallback((tenderId: number) => {
+    setWatchlist((prev) => {
+      const updated = prev.filter((w) => w.tenderId !== tenderId);
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("bhl_watchlist", JSON.stringify(updated));
+        } catch {}
+      }
+      if (session?.userId) {
+        syncUserActivity(session.userId, { watchlist: updated });
+      }
+      return updated;
+    });
+  }, [session?.userId]);
+
+  const clearWatchlist = useCallback(() => {
+    setWatchlist([]);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.removeItem("bhl_watchlist");
+      } catch {}
+    }
+    if (session?.userId) {
+      syncUserActivity(session.userId, { watchlist: [] });
+    }
+  }, [session?.userId]);
+
+  // ── FUNDED PROJECTS (DASHBOARD) - TRUE EMPTY BY DEFAULT ──────
+  const [fundedProjects, setFundedProjects] = useState<FundedProjectRecord[]>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("bhl_funded_projects");
+        if (saved) return JSON.parse(saved);
+      } catch {}
+    }
+    return [];
+  });
+
+  const recordFundedProject = useCallback(
+    (
+      record: Omit<FundedProjectRecord, "id" | "fundedAt"> & {
+        id?: string;
+        fundedAt?: string;
+      }
+    ) => {
+      const fullRecord: FundedProjectRecord = {
+        id: record.id || `FUND-${Date.now().toString().slice(-6)}`,
+        tenderId: record.tenderId,
+        tenderTitle: record.tenderTitle,
+        trancheId: record.trancheId,
+        trancheName: record.trancheName || `Tranche #${record.trancheId || 1}`,
+        amountInr: record.amountInr,
+        amountEth: record.amountEth,
+        rail: record.rail,
+        txHash: record.txHash,
+        utrNumber: record.utrNumber,
+        fundedAt: record.fundedAt || new Date().toLocaleString(),
+        donorName: record.donorName,
+        status: record.status || "LOCKED_IN_ESCROW",
+      };
+
+      setFundedProjects((prev) => {
+        const updated = [fullRecord, ...prev];
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("bhl_funded_projects", JSON.stringify(updated));
+          } catch {}
+        }
+        if (session?.userId) {
+          syncUserActivity(session.userId, { funded: updated });
+        }
+        return updated;
+      });
+
+      // Ensure this tender is also in watchlist
+      addToWatchlist({
+        tenderId: record.tenderId,
+        title: record.tenderTitle,
+        targetInr: record.amountInr * 2,
+        remainingInr: 0,
+        percentage: 100,
+      });
+
+      return fullRecord;
+    },
+    [addToWatchlist, session?.userId]
+  );
+
+  const clearFundedProjects = useCallback(() => {
+    setFundedProjects([]);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.removeItem("bhl_funded_projects");
+      } catch {}
+    }
+    if (session?.userId) {
+      syncUserActivity(session.userId, { funded: [] });
+    }
+  }, [session?.userId]);
+
+  const toggleUserVerification = useCallback(() => {
+    setIsUserVerified((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("bhl_user_verified", String(next));
+        } catch {}
+      }
+      return next;
+    });
+  }, []);
+
+  const setUserVerifiedState = useCallback((verified: boolean) => {
+    setIsUserVerified(verified);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("bhl_user_verified", String(verified));
+      } catch {}
+    }
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setReadNotificationIds((prev) => {
+      const allIds = [
+        ...trancheNotifications.map((n) => n.id),
+        "notif-malpractice-001",
+        "notif-release-t1-001",
+        "notif-tender4-t2-alert",
+      ];
+      const updated = Array.from(new Set([...prev, ...allIds]));
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("bhl_read_notifications", JSON.stringify(updated));
+        } catch {}
+      }
+      return updated;
+    });
+  }, [trancheNotifications]);
+
+  const markNotificationRead = useCallback((id: string) => {
+    setReadNotificationIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const updated = [...prev, id];
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("bhl_read_notifications", JSON.stringify(updated));
+        } catch {}
+      }
+      return updated;
+    });
+  }, []);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -932,9 +1703,19 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           localStorage.setItem("bhl_user_profile", JSON.stringify(updated));
         } catch {}
       }
+      if (session?.userId) {
+        syncBankProfile(session.userId, {
+          name: updated.name,
+          upiId: updated.upiId,
+          bankName: updated.bankName,
+          accountNumber: updated.accountNumber,
+          ifscCode: updated.ifscCode,
+          isLinked: false,
+        });
+      }
       return updated;
     });
-  }, []);
+  }, [session?.userId]);
 
   const linkUserProfile = useCallback((profile: Partial<UserProfile>) => {
     setUserProfile((prev) => {
@@ -952,9 +1733,19 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           localStorage.setItem("bhl_user_profile", JSON.stringify(updated));
         } catch {}
       }
+      if (session?.userId) {
+        syncBankProfile(session.userId, {
+          name: updated.name,
+          upiId: updated.upiId,
+          bankName: updated.bankName,
+          accountNumber: updated.accountNumber,
+          ifscCode: updated.ifscCode,
+          isLinked: true,
+        });
+      }
       return updated;
     });
-  }, []);
+  }, [session?.userId]);
 
   const unlinkUserProfile = useCallback(() => {
     setUserProfile({
@@ -1187,6 +1978,9 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         } else {
           setTranches(getCanonicalTranches());
         }
+        if (Array.isArray(parsed.hashLedgerEntries) && parsed.hashLedgerEntries.length > 0) {
+          setHashLedgerEntries(parsed.hashLedgerEntries);
+        }
         if (typeof parsed.trustScore === "number") {
           setTrustScore(parsed.trustScore);
         } else if (parsed.escrowStatus === "FROZEN") {
@@ -1225,6 +2019,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           if (parsed.escrowStatus) setEscrowStatus(parsed.escrowStatus);
           if (parsed.frozenReason !== undefined) setFrozenReason(parsed.frozenReason);
           if (Array.isArray(parsed.recentTxs)) setRecentTxs(parsed.recentTxs);
+          if (Array.isArray(parsed.hashLedgerEntries)) setHashLedgerEntries(parsed.hashLedgerEntries);
           if (Array.isArray(parsed.tranches) && parsed.tranches.length > 0) {
             const canonical = getCanonicalTranches();
             const normalized = canonical.map((c) => {
@@ -1272,12 +2067,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         recentTxs,
         tranches,
         trustScore,
+        hashLedgerEntries,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
     } catch {
       // Storage unavailable or full
     }
-  }, [isLoadedFromStorage, totalDonated, vaultBalance, releasedAmount, escrowStatus, frozenReason, recentTxs, tranches, trustScore]);
+  }, [isLoadedFromStorage, totalDonated, vaultBalance, releasedAmount, escrowStatus, frozenReason, recentTxs, tranches, trustScore, hashLedgerEntries]);
 
   // 1. Add Donation Action (Wiring Donate ➔ Escrow ➔ DAG ➔ Feed)
   const addDonation = useCallback(
@@ -1493,6 +2289,35 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem("LATEST_DONOR_TX", JSON.stringify(newTx));
       } catch {}
 
+      const hlDonationEntry: HashLedgerEntry = {
+        id: `HL-${newId}`,
+        timestamp: new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC",
+        date: new Date().toISOString().split("T")[0],
+        purpose: params.purposeName || "Rural Water Infrastructure",
+        ngoName: "Vidarbha Water Resilience Trust",
+        type: "DONOR_PAYMENT",
+        title: isVolunteer
+          ? `Pro-Bono Volunteer Service (${displayAmount})`
+          : isNonCash
+          ? `In-Kind Logistics Inflow (${displayAmount})`
+          : `Donor Escrow Inflow • ${params.purposeName || seedData.campaign.name}`,
+        tenderLabel: "General Escrow Allocation",
+        trancheLabel: "Direct Liquidity Vault",
+        counterparty: donorLabel,
+        amountInr: Math.round(amountInr),
+        hash: newTxHash,
+        status: "SETTLED",
+        note: isVolunteer
+          ? "Pro-bono professional contribution logged to registry."
+          : isNonCash
+          ? "Goods received in escrow warehouse."
+          : "Escrow settlement confirmed. Earmarked for water infrastructure.",
+        rail: isVolunteer ? "VOLUNTEER_SERVICE" : isNonCash ? "IN_KIND_LOGISTICS" : params.rail,
+        utrNumber: params.utrNumber || null,
+      };
+      setHashLedgerEntries((prev) => [hlDonationEntry, ...prev]);
+      recordTrancheContribution(4, 2, Math.round(amountInr));
+
       setRecentTxs((prev) => [newTx, ...prev]);
       return newTx;
     },
@@ -1571,6 +2396,27 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem("LATEST_DONOR_TX", JSON.stringify(newTx));
       } catch {}
 
+      const hlTenderEntry: HashLedgerEntry = {
+        id: `HL-${newId}`,
+        timestamp: new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC",
+        date: new Date().toISOString().split("T")[0],
+        purpose: params.tenderTitle || "Rural Water Infrastructure",
+        ngoName: "Vidarbha Water Resilience Trust",
+        type: "DONOR_PAYMENT",
+        title: `Donor Tender Settlement • ${params.tenderTitle}`,
+        tenderLabel: `Tender #${params.tenderId}: ${params.tenderTitle}`,
+        trancheLabel: "Tender Contingency / Escrow Pool",
+        counterparty: donorLabel,
+        amountInr: Math.round(amountInr),
+        hash: txHash,
+        status: "SETTLED",
+        note: `Earmarked direct contribution to Tender #${params.tenderId}. 0% direct NGO withdrawal.`,
+        rail: params.rail === "WIRE" ? "BANK_TRANSFER" : params.rail,
+        utrNumber: params.utrNumber || null,
+      };
+      setHashLedgerEntries((prev) => [hlTenderEntry, ...prev]);
+      recordTrancheContribution(params.tenderId, 2, Math.round(amountInr));
+
       setRecentTxs((prev) => [newTx, ...prev]);
       return newTx;
     },
@@ -1609,6 +2455,25 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
             setRecentTxs((txs) => [releaseTx, ...txs]);
 
+            const hlReleaseEntry: HashLedgerEntry = {
+              id: `HL-REL-${t.trancheId}-${Date.now().toString().slice(-4)}`,
+              timestamp: new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC",
+              date: new Date().toISOString().split("T")[0],
+              purpose: t.name || "Borewell Drilling & Casing Installation",
+              ngoName: "Vidarbha Water Resilience Trust",
+              type: "TRANCHE_RELEASE",
+              title: `Tranche ${t.trancheId} Vendor Disbursement Release`,
+              tenderLabel: "Tender #1: Wardha Deep Borewell Drilling",
+              trancheLabel: t.name,
+              counterparty: vendorName || t.recipientVendor || "Maharashtra Certified Infrastructure Vendor",
+              amountInr: Math.round(releaseAmount * 269280),
+              hash: releaseTx.txHash,
+              status: "DISBURSED",
+              note: `Milestone verification & proof signoffs cleared. Payout released to locked vendor account.`,
+              rail: "BANK_TRANSFER",
+            };
+            setHashLedgerEntries((prev) => [hlReleaseEntry, ...prev]);
+
             return {
               ...t,
               status: "COMPLETED_VERIFIED",
@@ -1622,6 +2487,70 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       setTrustScore(99);
     },
     []
+  );
+
+  // 2b. Acknowledge Tranche Release (Tranche-Scoped Contributing Donor Governance)
+  const acknowledgeTrancheRelease = useCallback(
+    (notificationId: string, tenderId: number, trancheId: number) => {
+      const ackTime = new Date().toUTCString();
+      const ackTxHash =
+        "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+
+      let updatedNotif: TrancheDonorNotification | undefined;
+
+      setTrancheNotifications((prev) =>
+        prev.map((n) => {
+          if (n.id === notificationId || (n.tenderId === tenderId && n.trancheId === trancheId)) {
+            updatedNotif = {
+              ...n,
+              status: "ACKNOWLEDGED",
+              acknowledgedAt: ackTime,
+              acknowledgedByDonorId: userProfile.name || "Verified Contributing Donor",
+              acknowledgedTxHash: ackTxHash,
+            };
+            return updatedNotif;
+          }
+          return n;
+        })
+      );
+
+      const targetTranche = tranches.find((t) => t.trancheId === trancheId);
+      const releaseEth = targetTranche?.amountEth || 15.0;
+      const vendorName =
+        updatedNotif?.vendorName ||
+        targetTranche?.recipientVendor ||
+        "Maharashtra Borewell & PVC Supply Co.";
+
+      // Record acknowledgment in Hash Ledger
+      const hlAckEntry: HashLedgerEntry = {
+        id: `HL-ACK-${tenderId}-TR${trancheId}-${Date.now().toString().slice(-4)}`,
+        timestamp: new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC",
+        date: new Date().toISOString().split("T")[0],
+        purpose: targetTranche?.name || `Tranche #${trancheId}`,
+        ngoName: "Vidarbha Water Resilience Trust",
+        type: "TRANCHE_RELEASE",
+        title: `Donor Acknowledgment & Milestone Release: Tender #${tenderId} Tranche #${trancheId}`,
+        tenderLabel: `Tender #${tenderId}`,
+        trancheLabel: targetTranche?.name || `Tranche #${trancheId}`,
+        counterparty: vendorName,
+        amountInr: updatedNotif?.claimedAmountInr || Math.round(releaseEth * 269280),
+        hash: ackTxHash,
+        status: "DISBURSED",
+        note: `Contributing donor verified field proof and authorized on-chain escrow payment release to vendor.`,
+        rail: "BANK_TRANSFER",
+      };
+      setHashLedgerEntries((prev) => [hlAckEntry, ...prev]);
+
+      // Release tranche in ledger state
+      releaseTranche(trancheId, releaseEth, vendorName);
+
+      return {
+        success: true,
+        txHash: ackTxHash,
+        notification: updatedNotif,
+      };
+    },
+    [tranches, userProfile.name, releaseTranche]
   );
 
   // 3. Freeze Escrow Action (Red-Team Circuit Breaker)
@@ -1651,6 +2580,24 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       };
 
       setRecentTxs((prev) => [freezeTx, ...prev]);
+
+      const hlFreezeEntry: HashLedgerEntry = {
+        id: `HL-FRZ-${Date.now().toString().slice(-4)}`,
+        timestamp: new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC",
+        date: new Date().toISOString().split("T")[0],
+        purpose: "Emergency Circuit Breaker Halt",
+        ngoName: "Vidarbha Water Resilience Trust",
+        type: "BLOCKED_MALPRACTICE",
+        title: "Circuit Breaker Emergency Freeze Triggered",
+        tenderLabel: "Cross-Tender Escrow Vault",
+        trancheLabel: "All Milestone Tranches",
+        counterparty: "Smart Contract Circuit Breaker (0xCircuitBreaker)",
+        amountInr: 0,
+        hash: freezeTx.txHash,
+        status: "BLOCKED_FROZEN",
+        note: `[EMERGENCY FREEZE]: ${reason}`,
+      };
+      setHashLedgerEntries((prev) => [hlFreezeEntry, ...prev]);
     },
     []
   );
@@ -1737,6 +2684,24 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
         setTrancheProofs((prev) => [rejectedRecord, ...prev]);
 
+        const hlBlockEntry: HashLedgerEntry = {
+          id: `HL-BLK-${Date.now().toString().slice(-4)}`,
+          timestamp: new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC",
+          date: new Date().toISOString().split("T")[0],
+          purpose: params.stageName || "Malpractice Intercept & Duplicate Block",
+          ngoName: "Vidarbha Water Resilience Trust",
+          type: "BLOCKED_MALPRACTICE",
+          title: `Malpractice Intercept: ${params.proofType === "BILL_INVOICE" ? "Duplicate Bill Reference" : "Duplicate Proof Hash"} Blocked`,
+          tenderLabel: `Tender #${params.tenderId}`,
+          trancheLabel: params.stageName || `Tranche ${params.trancheId}`,
+          counterparty: `${params.vendorName} (Blocked Attempt)`,
+          amountInr: params.claimedAmountInr,
+          hash: normHash,
+          status: "REJECTED_DUPLICATE",
+          note: reason,
+        };
+        setHashLedgerEntries((prev) => [hlBlockEntry, ...prev]);
+
         return {
           success: false,
           duplicate: true,
@@ -1790,6 +2755,22 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
       setTrancheProofs((prev) => [record, ...prev]);
 
+      // Emit Tranche-scoped Donor Notification for verified progress work / bill
+      const newNotif: TrancheDonorNotification = {
+        id: `NOTIF-${params.tenderId}-${params.trancheId}-${Date.now().toString().slice(-4)}`,
+        tenderId: params.tenderId,
+        trancheId: params.trancheId,
+        trancheTitle: params.stageName || `Tranche #${params.trancheId}`,
+        proofHash: normHash,
+        fileName: params.fileName,
+        timestamp: new Date().toUTCString(),
+        status: "PENDING_DONOR_ACK",
+        claimedAmountInr: params.claimedAmountInr,
+        vendorName: params.vendorName,
+        previewUrl: params.previewUrl,
+      };
+      setTrancheNotifications((prev) => [newNotif, ...prev]);
+
       return {
         success: true,
         duplicate: false,
@@ -1817,9 +2798,16 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     setUsedProofHashes(DEFAULT_USED_PROOF_HASHES);
     setUsedBillReferences(DEFAULT_USED_BILL_REFERENCES);
     setMalpracticeAlert(null);
+    setHashLedgerEntries(DEFAULT_HASH_LEDGER_ENTRIES);
+    setUserTrancheContributions(DEFAULT_USER_TRANCHE_CONTRIBUTIONS);
+    setTrancheNotifications(DEFAULT_TRANCHE_NOTIFICATIONS);
+    setIsUserVerified(true);
+    setReadNotificationIds([]);
 
     try {
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem("bhl_user_verified");
+      localStorage.removeItem("bhl_read_notifications");
     } catch {
       // Ignore
     }
@@ -1837,7 +2825,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const isFullyFunded = clampedDonated >= TOTAL_BUDGET_TARGET_ETH - 0.0001;
 
   const value: LedgerContextValue = {
+    session,
+    isAuthenticated,
+    login,
+    logout,
     activeRole,
+    isNgoView: activeRole === "NGO",
+    isDonorView: activeRole === "DONOR",
     setActiveRole,
     toggleRole,
     totalDonated: clampedDonated,
@@ -1882,6 +2876,33 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     malpracticeAlert,
     submitTrancheProof,
     dismissMalpracticeAlert,
+    hashLedgerEntries,
+    recordHashLedgerEntry,
+    userTrancheContributions,
+    trancheNotifications,
+    getUserTrancheContribution,
+    hasContributedToTranche,
+    recordTrancheContribution,
+    acknowledgeTrancheRelease,
+    isUserVerified,
+    setIsUserVerified: setUserVerifiedState,
+    toggleUserVerification,
+    readNotificationIds,
+    markAllNotificationsRead,
+    markNotificationRead,
+    isBankModalOpen,
+    setIsBankModalOpen,
+    isSettingsModalOpen,
+    setIsSettingsModalOpen,
+    watchlist,
+    viewedProjectIds,
+    addToWatchlist,
+    removeFromWatchlist,
+    clearWatchlist,
+    fundedProjects,
+    recordFundedProject,
+    clearFundedProjects,
+    backendHealth,
   };
 
   return (

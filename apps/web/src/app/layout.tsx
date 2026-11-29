@@ -32,9 +32,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="antialiased min-h-screen flex flex-col bg-dot-pattern text-black selection:bg-charcoal selection:text-primary">
         <Web3Provider>
           <LedgerProvider>
-            <GlobalNavbar />
-            <LiveSyncBanner />
-            <main className="flex-1 w-full">{children}</main>
+            <GlobalNavbar>
+              <LiveSyncBanner />
+              <main className="flex-1 w-full">{children}</main>
+            </GlobalNavbar>
           </LedgerProvider>
         </Web3Provider>
       </body>

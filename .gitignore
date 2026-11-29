@@ -7,3 +7,10 @@ __pycache__/
 **/__pycache__/
 *.pyc
 *.tsbuildinfo
+
+# Environment variables & secrets
+.env
+.env*.local
+**/.env
+**/.env*.local
+
