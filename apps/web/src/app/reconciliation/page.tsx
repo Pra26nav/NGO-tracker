@@ -1,7 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
+import { useLedger } from "@/context/ledger-context";
+import { useEscrowContract } from "@/lib/contracts/useEscrowContract";
+import { TENDER_VENDOR_ENTITIES } from "@/lib/contracts/escrowAbi";
+import { formatInr, ethToInr } from "@/lib/currency";
+import { ForensicDocumentAuditor } from "@/components/ForensicDocumentAuditor";
 import {
   Scale,
   FileText,
@@ -17,7 +22,16 @@ import {
   HeartHandshake,
   ArrowRight,
   Coins,
+  Lock,
+  Unlock,
+  Upload,
+  FileSearch,
+  CheckCircle2,
+  ScanLine,
+  Sliders,
 } from "lucide-react";
+import TrancheMilestoneTestbed from "@/components/TrancheMilestoneTestbed";
+import { OcrWorkVerificationPanel } from "@/components/OcrWorkVerificationPanel";
 
 interface ReconciliationItem {
   id: string;
@@ -126,9 +140,125 @@ const RECONCILIATION_ITEMS: ReconciliationItem[] = [
   },
 ];
 
+interface StatementFreshness {
+  lastStatementUploadDate: string;
+  reportingPeriod: string;
+  daysElapsed: number;
+  thresholdDays: number;
+  isOverdue: boolean;
+  stalenessLevel: string;
+  warningBadge: string;
+  statementFilename: string;
+}
+
 export default function ReconciliationPage() {
+  const ledger = useLedger();
+  const { activeRole, toggleRole, tranches, releaseTranche } = ledger;
+  const {
+    tenders,
+    vaultBalanceEth,
+    isFrozen: isContractFrozen,
+    emergencyFreezeContract,
+    unfreezeContract,
+    verifyAndReleaseTrancheOnChain,
+    isPending: isContractPending,
+  } = useEscrowContract();
+
+  const isFrozen = isContractFrozen || ledger.escrowStatus === "FROZEN";
+
+  // Active Workspace Sub-Tab
+  const [workspaceTab, setWorkspaceTab] = useState<"FORENSICS" | "RECONCILIATION" | "TRANCHE_TESTBED">("FORENSICS");
+
+  // Reconciliation Table State
   const [filter, setFilter] = useState<string>("ALL");
   const [search, setSearch] = useState<string>("");
+
+  // Bank Statement Freshness State
+  const [statementFreshness, setStatementFreshness] = useState<StatementFreshness>({
+    lastStatementUploadDate: "2026-09-14T09:30:00Z",
+    reportingPeriod: "Q3 2026 (July 1 - September 14, 2026)",
+    daysElapsed: 42,
+    thresholdDays: 30,
+    isOverdue: true,
+    stalenessLevel: "OVERDUE",
+    warningBadge: "Statement Overdue: 42 days since last upload",
+    statementFilename: "ICICI_Corporate_Escrow_Statement_Q3_2026.pdf",
+  });
+
+  // Forensic Document Verification & Deep Inspection State
+  const [selectedReceiptIndex, setSelectedReceiptIndex] = useState<number>(0);
+
+  // Baseline verified & flagged forensic receipts for inspection
+  const FORENSIC_RECEIPTS = [
+    {
+      receiptId: "REC-901",
+      vendorName: "Maharashtra Borewell & PVC Supply Co.",
+      vendorTaxId: "GSTIN-27WATER9988Z",
+      invoiceNumber: "INV-2026-9001",
+      invoiceDate: "2026-10-25",
+      totalAmount: "₹1,20,000 INR",
+      detectedCategory: "Water Infrastructure (Submersible Pumps & PVC)",
+      expectedCategory: "Water Infrastructure",
+      categoryMatch: true,
+      sha256Hash: "0x9f8a44c1d2e3f405162738495a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7",
+      perceptualHash: "f8c39a11b4e27001",
+      semanticNullifier: "0x3c91f0a8b24d77e19023a8c4f11e5509b7d2c8a1e4f60912b3c4d5e6f7a8b9c0",
+      isDuplicateNullifier: false,
+      duplicatePoolSource: null,
+      isPerceptualClone: false,
+      hammingDistance: 0,
+      elaAnomalyScore: 12.4,
+      elaHeatmapBase64: null,
+      merkleRoot: "0x856c30affcf0560c9a992bfbeb4f8691fd1cc00cc943390101fddcd734135370",
+      verdict: "VALID_PROOF",
+      failureReason: null,
+    },
+    {
+      receiptId: "REC-FORGE-88",
+      vendorName: "Maharashtra Borewell & PVC Supply Co.",
+      vendorTaxId: "GSTIN-27WATER9988Z",
+      invoiceNumber: "INV-2026-9001-ALT",
+      invoiceDate: "2026-10-25",
+      totalAmount: "₹4,20,000 (Padded from ₹1,20,000)",
+      detectedCategory: "Water Infrastructure",
+      expectedCategory: "Water Infrastructure",
+      categoryMatch: true,
+      sha256Hash: "0x44a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f",
+      perceptualHash: "f8c39a11b4e27005",
+      semanticNullifier: "0x77d1e2f3a4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e33e188c1901f2a4b",
+      isDuplicateNullifier: false,
+      duplicatePoolSource: null,
+      isPerceptualClone: true,
+      hammingDistance: 2,
+      elaAnomalyScore: 84.6,
+      elaHeatmapBase64: null,
+      merkleRoot: "0x856c30affcf0560c9a992bfbeb4f8691fd1cc00cc943390101fddcd734135370",
+      verdict: "ELA_ANOMALY_DETECTED",
+      failureReason: "High-frequency pixel resaving detected on invoice total digit block (+₹3,00,000 forgery).",
+    },
+  ];
+
+  const activeReceipt = FORENSIC_RECEIPTS[selectedReceiptIndex];
+
+  // Poll statement freshness
+  useEffect(() => {
+    fetch("http://127.0.0.1:8000/api/dashboard/statement-freshness")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data) setStatementFreshness(data);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleFreeze = async () => {
+    if (isFrozen) {
+      await unfreezeContract();
+      ledger.unfreezeEscrow();
+    } else {
+      await emergencyFreezeContract("Manual forensic freeze triggered by auditor.");
+      ledger.freezeEscrow("Manual forensic freeze triggered by auditor.");
+    }
+  };
 
   const filteredItems = RECONCILIATION_ITEMS.filter((item) => {
     if (filter !== "ALL" && item.discrepancyType !== filter) return false;
@@ -137,181 +267,346 @@ export default function ReconciliationPage() {
   });
 
   return (
-    <div className="w-full bg-dot-pattern min-h-screen text-black pb-16">
+    <div className="w-full bg-dot-pattern min-h-screen text-black pb-20">
       <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-8 flex flex-col gap-8">
         
         {/* Header Section */}
         <div className="flex flex-col gap-3">
-          <div className="inline-flex items-center gap-2 bg-white border-2 border-black px-3.5 py-1.5 rounded-lg shadow-brutal-sm w-fit">
-            <span className="w-2.5 h-2.5 rounded-full bg-primary border border-black" />
-            <span className="font-heading font-black text-xs uppercase tracking-tight">
-              FINANCIAL AUDIT // REPORTED PDF VS. ON-CHAIN LEDGER REALITY
-            </span>
+          <div className="flex items-center justify-between flex-wrap gap-3">
+            <div className="inline-flex items-center gap-2 bg-charcoal text-white border-2 border-black px-3.5 py-1.5 rounded-lg shadow-brutal-sm w-fit font-mono text-xs font-bold uppercase">
+              <Scale className="w-4 h-4 text-primary" />
+              <span>
+                {activeRole === "DONOR"
+                  ? "PUBLIC DONOR AUDIT // DETECTING INVOICE FORGERIES & PDF DISCREPANCIES"
+                  : "NGO COMPLIANCE WORKSPACE // SUBMIT VERIFIED INVOICES & PROVE ZERO-DELTA REPORTING"}
+              </span>
+            </div>
+
+            <button
+              onClick={toggleRole}
+              className="btn-brutal bg-white hover:bg-sage text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5"
+            >
+              <span>PORTAL: {activeRole === "DONOR" ? "DONOR VIEW (ACTIVE)" : "NGO OPERATIONS (ACTIVE)"}</span>
+              <span className="text-[10px] opacity-70">SWITCH ⇄</span>
+            </button>
           </div>
 
           <div className="flex flex-wrap items-baseline justify-between gap-4">
             <h1 className="font-heading font-black text-4xl sm:text-5xl md:text-6xl uppercase tracking-tighter text-black">
-              PDF RECONCILIATION
+              AUDIT &amp; COMPLIANCE
             </h1>
             <p className="font-mono text-xs sm:text-sm text-black/70 max-w-xl">
-              Side-by-side forensic diff: detect padded invoice inflation, category earmark misappropriation, and phantom expenses in published NGO PDF reports.
+              Unified forensic auditing: Error Level Analysis (ELA) pixel verification, duplicate nullifier detection, bank statement freshness compliance, and side-by-side smart contract reconciliation.
             </p>
           </div>
         </div>
 
-        {/* ── Summary & Filter Bar ────────────────────────────── */}
-        <div className="flex flex-wrap items-center justify-between gap-4 bg-white border-2 border-black rounded-xl p-4 shadow-brutal-sm">
-          <div className="flex items-center gap-2 flex-wrap">
-            {["ALL", "INFLATION", "CATEGORY_MISAPPROPRIATION", "PHANTOM_INVOICE"].map((f) => (
+        {/* ── 3 Brutalist Auditing Status KPI Cards ──────────────── */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          
+          {/* Card 1: Escrow Circuit Breaker Status */}
+          <div className={`p-5 rounded-xl border-2 border-black flex flex-col justify-between gap-2 shadow-brutal ${
+            isFrozen ? "bg-brutal-red text-white" : "card-brutal"
+          }`}>
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono font-bold uppercase opacity-80">AUTONOMOUS CIRCUIT BREAKER</span>
+              <span className={`w-2.5 h-2.5 rounded-full border border-black ${isFrozen ? "bg-white animate-pulse" : "bg-emerald-500"}`} />
+            </div>
+            <div>
+              <div className="font-heading font-black text-2xl uppercase tracking-tight">
+                {isFrozen ? "ESCROW AUTO-FROZEN" : "ESCROW ACTIVE (0 ALERTS)"}
+              </div>
+              <p className="font-mono text-xs opacity-75 pt-0.5">
+                {isFrozen ? "Capital release locked on-chain due to forensic breach." : "Polygon Amoy smart contract operating normally."}
+              </p>
+            </div>
+            <div className="pt-2 border-t border-black/20 flex items-center justify-between">
               <button
-                key={f}
-                onClick={() => setFilter(f)}
-                className={`btn-brutal text-xs font-heading font-black px-3.5 py-2 rounded-lg uppercase tracking-tight ${
-                  filter === f ? "bg-charcoal text-white" : "bg-white text-black hover:bg-sage"
+                onClick={handleToggleFreeze}
+                disabled={isContractPending}
+                className={`btn-brutal text-[11px] font-heading font-black px-3 py-1.5 rounded-lg border-2 border-black uppercase ${
+                  isFrozen ? "bg-white text-black hover:bg-sage" : "bg-brutal-red text-white hover:bg-red-600"
                 }`}
               >
-                {f.replace("_", " ")}
+                {isContractPending ? "CONFIRMING..." : isFrozen ? "UNFREEZE CONTRACT" : "MANUAL EMERGENCY FREEZE"}
               </button>
-            ))}
-          </div>
-
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-black/50" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search vendor, item..."
-              className="pl-8 pr-3 py-1.5 rounded-lg border-2 border-black text-xs font-mono bg-white focus:outline-none"
-            />
-          </div>
-        </div>
-
-        {/* ── Side-by-Side Reconciliation Cards ───────────────── */}
-        <div className="flex flex-col gap-6">
-          {filteredItems.map((item) => (
-            <div
-              key={item.id}
-              className="card-brutal p-6 rounded-2xl flex flex-col gap-5 border-2 border-black shadow-brutal-lg transition-all"
-            >
-              {/* Card Header (Clicking opens Donor Page) */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b-2 border-black">
-                <Link
-                  href={`/donate?item=${item.id}&title=${encodeURIComponent(item.title)}`}
-                  className="flex items-center gap-3 group"
-                >
-                  <span className="w-8 h-8 rounded bg-[#171e19] text-white font-heading font-black text-xs flex items-center justify-center border-2 border-black shrink-0">
-                    {item.itemNumber}
-                  </span>
-                  <h3 className="font-heading font-black text-xl text-black uppercase group-hover:underline">
-                    {item.title}
-                  </h3>
-                </Link>
-
-                <div className="flex items-center gap-2">
-                  <span className="bg-[#ff5964] text-white text-xs font-mono font-black px-3 py-1 rounded border border-black uppercase shadow-brutal-sm">
-                    {item.discrepancyType.replace("_", " ")}
-                  </span>
-                  <Link
-                    href={`/donate?item=${item.id}&title=${encodeURIComponent(item.title)}`}
-                    className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg uppercase tracking-tight flex items-center gap-1.5"
-                  >
-                    <span>DONATE TO TENDER</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </Link>
-                </div>
-              </div>
-
-              {/* Side-by-Side Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                
-                {/* Left Side: Self-Reported NGO PDF Report */}
-                <div className="border-2 border-black rounded-xl p-4 bg-primary/10 flex flex-col gap-3 shadow-brutal-sm">
-                  <div className="flex items-center justify-between pb-2 border-b border-black/20 text-xs font-mono font-bold">
-                    <span className="flex items-center gap-1.5 text-black">
-                      <FileText className="w-4 h-4 text-black" />
-                      <span>SELF-REPORTED NGO ANNUAL PDF</span>
-                    </span>
-                    <span className="bg-white px-2 py-0.5 rounded border border-black text-[10px]">Page {item.pdfPage}</span>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5 font-mono text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-black/60">Claimed Amount:</span>
-                      <strong className="text-black font-extrabold text-sm">{item.claimedAmountFormatted}</strong>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-black/60">Claimed Vendor:</span>
-                      <strong className="text-black truncate max-w-xs">{item.claimedVendor}</strong>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-black/60">Stated Category:</span>
-                      <span className="font-bold text-black">{item.claimedCategory}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Right Side: On-Chain Smart Contract Ledger Reality */}
-                <div className="border-2 border-black rounded-xl p-4 bg-sage/30 flex flex-col gap-3 shadow-brutal-sm">
-                  <div className="flex items-center justify-between pb-2 border-b border-black/20 text-xs font-mono font-bold">
-                    <span className="flex items-center gap-1.5 text-black">
-                      <Scale className="w-4 h-4 text-black" />
-                      <span>ON-CHAIN SMART CONTRACT REALITY</span>
-                    </span>
-                    <span className={`px-2 py-0.5 rounded border border-black text-[10px] font-black uppercase ${
-                      item.chainStatus === "SETTLED" ? "bg-sage text-black" : "bg-[#ff5964] text-white"
-                    }`}>
-                      {item.chainStatus}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-col gap-1.5 font-mono text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-black/60">Actual Settled Amount:</span>
-                      <strong className="text-black font-extrabold text-sm">{item.chainAmountFormatted}</strong>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-black/60">Verified Vendor:</span>
-                      <strong className="text-black truncate max-w-xs">{item.chainVendor}</strong>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-black/60">Tx Hash:</span>
-                      <span className="font-bold truncate max-w-[180px]">{item.txHash}</span>
-                    </div>
-                  </div>
-                </div>
-
-              </div>
-
-              {/* Forensic Discrepancy Highlight Banner */}
-              <div className="border-2 border-black rounded-xl p-4 bg-primary/25 flex flex-col gap-1.5 font-mono text-xs">
-                <div className="font-heading font-black text-sm text-black uppercase flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 text-brutal-red shrink-0" />
-                  <span>{item.diffHighlightText}</span>
-                </div>
-                <p className="text-black/85 leading-relaxed pt-1">
-                  {item.auditExplanation}
-                </p>
-              </div>
-
-              {/* Tender Action Footer Linking to Donate Page */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-black/20">
-                <div className="text-xs font-mono text-black/70">
-                  Procurement Reference: <strong className="text-black">{item.id}</strong> · Purpose Earmark: <strong className="text-black">{item.claimedCategory}</strong>
-                </div>
-                <Link
-                  href={`/donate?item=${item.id}&title=${encodeURIComponent(item.title)}`}
-                  className="btn-brutal bg-[#171e19] hover:bg-black text-white font-heading font-black text-xs px-5 py-2.5 rounded-lg flex items-center gap-2 uppercase tracking-tight shadow-brutal-sm"
-                >
-                  <Coins className="w-4 h-4 text-primary" />
-                  <span>DONATE TO THIS TENDER (OPEN DONOR PAGE)</span>
-                  <ArrowRight className="w-4 h-4" />
-                </Link>
-              </div>
-
             </div>
-          ))}
+          </div>
+
+          {/* Card 2: Bank Statement Freshness Compliance */}
+          <div className="card-brutal p-5 rounded-xl border-2 border-black flex flex-col justify-between gap-2 shadow-brutal bg-white">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono font-bold uppercase text-black/60">30-DAY STATEMENT AUDIT</span>
+              <span className={`text-[9px] font-mono font-black px-2 py-0.5 rounded border border-black uppercase ${
+                statementFreshness.isOverdue ? "bg-brutal-red text-white" : "bg-sage text-black"
+              }`}>
+                {statementFreshness.isOverdue ? "OVERDUE" : "COMPLIANT"}
+              </span>
+            </div>
+            <div>
+              <div className="font-heading font-black text-xl text-black uppercase">
+                {statementFreshness.daysElapsed} DAYS ELAPSED
+              </div>
+              <p className="font-mono text-xs text-black/70 pt-0.5 truncate" title={statementFreshness.statementFilename}>
+                {statementFreshness.statementFilename}
+              </p>
+            </div>
+            <div className="pt-1 text-[11px] font-mono text-black/70 font-bold">
+              {statementFreshness.warningBadge}
+            </div>
+          </div>
+
+          {/* Card 3: Cryptographic Quorum & Nullifiers */}
+          <div className="card-brutal-sage p-5 rounded-xl border-2 border-black flex flex-col justify-between gap-2 shadow-brutal">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-mono font-bold uppercase text-black/70">NULLIFIER REGISTRY QUORUM</span>
+              <span className="bg-white text-black font-mono text-[9px] font-black px-2 py-0.5 rounded border border-black uppercase">
+                Zero Collision
+              </span>
+            </div>
+            <div>
+              <div className="font-heading font-black text-xl text-black uppercase">
+                2 NULLIFIERS ACTIVE
+              </div>
+              <p className="font-mono text-xs text-black/70 pt-0.5">
+                keccak256(TaxID | Invoice | Date | Amount) prevents replay claims.
+              </p>
+            </div>
+            <div className="pt-1 text-[11px] font-mono text-emerald-900 font-extrabold truncate">
+              Last Nullifier: 0x88c2902f...44e2
+            </div>
+          </div>
+
         </div>
+
+        {/* ── Triple-Tab Workspace Selector ──────────────────────── */}
+        <div className="flex flex-wrap items-center gap-2 border-b-2 border-black pb-2">
+          <button
+            onClick={() => setWorkspaceTab("FORENSICS")}
+            className={`btn-brutal text-xs font-heading font-black px-4 py-2.5 rounded-lg uppercase tracking-tight flex items-center gap-2 ${
+              workspaceTab === "FORENSICS"
+                ? "bg-charcoal text-white"
+                : "bg-white text-black hover:bg-sage"
+            }`}
+          >
+            <ScanLine className="w-4 h-4 text-primary" />
+            <span>1. INVOICE &amp; RECEIPT FORENSIC VERIFIER</span>
+          </button>
+
+          <button
+            onClick={() => setWorkspaceTab("RECONCILIATION")}
+            className={`btn-brutal text-xs font-heading font-black px-4 py-2.5 rounded-lg uppercase tracking-tight flex items-center gap-2 ${
+              workspaceTab === "RECONCILIATION"
+                ? "bg-charcoal text-white"
+                : "bg-white text-black hover:bg-sage"
+            }`}
+          >
+            <FileText className="w-4 h-4 text-primary" />
+            <span>2. STATEMENT VS. ON-CHAIN RECONCILIATION</span>
+          </button>
+
+          <button
+            onClick={() => setWorkspaceTab("TRANCHE_TESTBED")}
+            className={`btn-brutal text-xs font-heading font-black px-4 py-2.5 rounded-lg uppercase tracking-tight flex items-center gap-2 ${
+              workspaceTab === "TRANCHE_TESTBED"
+                ? "bg-charcoal text-white"
+                : "bg-white text-black hover:bg-sage"
+            }`}
+          >
+            <Sliders className="w-4 h-4 text-primary" />
+            <span>3. TRANCHE &amp; MILESTONE RELEASE TESTBED</span>
+            <span className="bg-primary text-black text-[9px] font-mono px-1.5 py-0.2 rounded uppercase">
+              SIMULATE
+            </span>
+          </button>
+        </div>
+
+        {/* ── TAB 1: INVOICE & RECEIPT FORENSIC VERIFIER ──────────── */}
+        {workspaceTab === "FORENSICS" && (
+          <div className="flex flex-col gap-6">
+            
+            {/* Automated OCR & Work-Verification Pipeline with Over-Budget Auto-Freeze */}
+            <OcrWorkVerificationPanel />
+
+            {/* Deep Pixel Inspection & ELA Wipe Comparison */}
+            <div className="flex items-center justify-between flex-wrap gap-3 bg-white border-2 border-black rounded-xl p-4 shadow-brutal-sm mt-4">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs font-bold text-black/70">Select Audited Invoice:</span>
+                <button
+                  onClick={() => setSelectedReceiptIndex(0)}
+                  className={`btn-brutal text-xs font-heading font-black px-3 py-1.5 rounded-lg uppercase tracking-tight flex items-center gap-1.5 ${
+                    selectedReceiptIndex === 0 ? "bg-charcoal text-white" : "bg-white text-black hover:bg-sage"
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>1. CLEAN INVOICE (PASS)</span>
+                </button>
+
+                <button
+                  onClick={() => setSelectedReceiptIndex(1)}
+                  className={`btn-brutal text-xs font-heading font-black px-3 py-1.5 rounded-lg uppercase tracking-tight flex items-center gap-1.5 ${
+                    selectedReceiptIndex === 1 ? "bg-charcoal text-white" : "bg-white text-black hover:bg-sage"
+                  }`}
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 text-brutal-red" />
+                  <span>2. FORGED AMOUNT INVOICE (FLAGGED)</span>
+                </button>
+              </div>
+
+              <div className="font-mono text-xs font-bold text-black/70">
+                Active Hash: <span className="text-black font-black">{activeReceipt.sha256Hash.slice(0, 16)}...</span>
+              </div>
+            </div>
+
+            {/* Interactive Forensic Document Auditor Wipe Comparison */}
+            <ForensicDocumentAuditor
+              receipt={activeReceipt}
+              activeScenario={selectedReceiptIndex === 0 ? "VALID_MILESTONE" : "ADVERSARIAL_FORGERY"}
+            />
+
+          </div>
+        )}
+
+        {/* ── TAB 2: STATEMENT VS. ON-CHAIN RECONCILIATION ────────── */}
+        {workspaceTab === "RECONCILIATION" && (
+          <div className="flex flex-col gap-6">
+            
+            {/* Filter and Search Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-4 bg-white border-2 border-black rounded-xl p-4 shadow-brutal-sm">
+              <div className="flex items-center gap-2 flex-wrap">
+                {["ALL", "INFLATION", "CATEGORY_MISAPPROPRIATION", "PHANTOM_INVOICE"].map((f) => (
+                  <button
+                    key={f}
+                    onClick={() => setFilter(f)}
+                    className={`btn-brutal text-xs font-heading font-black px-3.5 py-2 rounded-lg uppercase tracking-tight ${
+                      filter === f ? "bg-charcoal text-white" : "bg-white text-black hover:bg-sage"
+                    }`}
+                  >
+                    {f.replace("_", " ")}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-black/50" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search vendor, item..."
+                  className="pl-8 pr-3 py-1.5 rounded-lg border-2 border-black text-xs font-mono bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Side-by-Side Reconciliation Cards */}
+            <div className="flex flex-col gap-6">
+              {filteredItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="card-brutal p-6 rounded-2xl flex flex-col gap-5 border-2 border-black shadow-brutal-lg transition-all bg-white"
+                >
+                  {/* Card Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b-2 border-black">
+                    <div className="flex items-center gap-3">
+                      <span className="w-8 h-8 rounded bg-[#171e19] text-white font-heading font-black text-xs flex items-center justify-center border-2 border-black shrink-0">
+                        {item.itemNumber}
+                      </span>
+                      <h3 className="font-heading font-black text-xl text-black uppercase">
+                        {item.title}
+                      </h3>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="bg-[#ff5964] text-white text-xs font-mono font-black px-3 py-1 rounded border border-black uppercase shadow-brutal-sm">
+                        {item.discrepancyType.replace("_", " ")}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Side-by-Side Grid */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    
+                    {/* Left: Self-Reported NGO Annual PDF */}
+                    <div className="border-2 border-black rounded-xl p-4 bg-primary/10 flex flex-col gap-3 shadow-brutal-sm">
+                      <div className="flex items-center justify-between pb-2 border-b border-black/20 text-xs font-mono font-bold">
+                        <span className="flex items-center gap-1.5 text-black">
+                          <FileText className="w-4 h-4 text-black" />
+                          <span>SELF-REPORTED NGO ANNUAL PDF</span>
+                        </span>
+                        <span className="bg-white px-2 py-0.5 rounded border border-black text-[10px]">Page {item.pdfPage}</span>
+                      </div>
+
+                      <div className="flex flex-col gap-2 font-mono text-xs">
+                        <div>
+                          <span className="text-black/60 font-bold uppercase text-[10px]">Reported Expense Line:</span>
+                          <p className="font-extrabold text-sm text-black">{item.claimedAmountFormatted}</p>
+                        </div>
+                        <div>
+                          <span className="text-black/60 font-bold uppercase text-[10px]">Claimed Beneficiary / Vendor:</span>
+                          <p className="font-bold text-xs text-black/80">{item.claimedVendor}</p>
+                        </div>
+                        <div>
+                          <span className="text-black/60 font-bold uppercase text-[10px]">Source Document:</span>
+                          <p className="font-bold text-[11px] text-black/70 truncate">{item.pdfSource}</p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right: On-Chain Smart Contract Reality */}
+                    <div className="border-2 border-black rounded-xl p-4 bg-sage/20 flex flex-col gap-3 shadow-brutal-sm">
+                      <div className="flex items-center justify-between pb-2 border-b border-black/20 text-xs font-mono font-bold">
+                        <span className="flex items-center gap-1.5 text-black">
+                          <ShieldCheck className="w-4 h-4 text-emerald-700" />
+                          <span>ON-CHAIN SMART CONTRACT REALITY</span>
+                        </span>
+                        <span className={`px-2 py-0.5 rounded border border-black text-[10px] font-black uppercase ${
+                          item.chainStatus === "SETTLED" ? "bg-sage text-black" : "bg-brutal-red text-white"
+                        }`}>
+                          {item.chainStatus}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-2 font-mono text-xs">
+                        <div>
+                          <span className="text-black/60 font-bold uppercase text-[10px]">Blockchain Verified Settlement:</span>
+                          <p className="font-extrabold text-sm text-black">{item.chainAmountFormatted}</p>
+                        </div>
+                        <div>
+                          <span className="text-black/60 font-bold uppercase text-[10px]">Verified Vendor GSTIN:</span>
+                          <p className="font-bold text-xs text-black/80">{item.chainVendor}</p>
+                        </div>
+                        <div>
+                          <span className="text-black/60 font-bold uppercase text-[10px]">On-Chain Nullifier Proof:</span>
+                          <p className="font-bold text-[11px] text-black/70 truncate">{item.nullifier}</p>
+                        </div>
+                      </div>
+                    </div>
+
+                  </div>
+
+                  {/* Forensic Variance Alert & Explanation Banner */}
+                  <div className="p-4 rounded-xl border-2 border-black bg-red-50 flex flex-col gap-2 font-mono text-xs text-red-900">
+                    <div className="flex items-center gap-2 font-black text-sm text-brutal-red uppercase">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>{item.diffHighlightText}</span>
+                    </div>
+                    <p className="text-black/80 font-body text-xs leading-relaxed">
+                      {item.auditExplanation}
+                    </p>
+                  </div>
+
+                </div>
+              ))}
+            </div>
+
+          </div>
+        )}
+
+        {/* ── TAB 3: TRANCHE & MILESTONE RELEASE TESTBED ────────── */}
+        {workspaceTab === "TRANCHE_TESTBED" && (
+          <TrancheMilestoneTestbed initialTenderId={4} />
+        )}
 
       </div>
     </div>
