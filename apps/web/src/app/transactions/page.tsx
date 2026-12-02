@@ -334,7 +334,7 @@ export default function TransactionHistoryPage() {
                 >
                   {filteredEntries.map((e) => (
                     <option key={e.id} value={e.id}>
-                      [{e.date || "NO-DATE"}] {e.purpose || e.title} • ₹{formatInr(e.amountInr)} • ({e.hash.slice(0, 10)}...)
+                      [{e.date || "NO-DATE"}] {e.purpose || e.title} • {formatInr(e.amountInr)} • ({e.hash.slice(0, 10)}...)
                     </option>
                   ))}
                 </select>
@@ -450,7 +450,7 @@ export default function TransactionHistoryPage() {
                     </span>
                   </div>
                   <span className="font-heading font-black text-lg text-black">
-                    ₹{formatInr(activeTx.amountInr)}
+                    {formatInr(activeTx.amountInr)}
                   </span>
                   <span className="text-[10px] font-mono text-black/50 mt-1">
                     Rail: {activeTx.rail || "BANK_TRANSFER"}
@@ -530,13 +530,13 @@ export default function TransactionHistoryPage() {
               <table className="w-full text-left font-mono text-xs border-collapse">
                 <thead>
                   <tr className="border-b-2 border-black bg-neutral-100 text-black text-[10px] font-black uppercase">
-                    <th className="py-2.5 px-3">Date</th>
-                    <th className="py-2.5 px-3">Purpose</th>
-                    <th className="py-2.5 px-3">Donated NGO</th>
-                    <th className="py-2.5 px-3">Amount (₹)</th>
-                    <th className="py-2.5 px-3">Status</th>
-                    <th className="py-2.5 px-3">Hash Code</th>
-                    <th className="py-2.5 px-3 text-right">Action</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Date</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Purpose</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Donated NGO</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">AMOUNT (₹)</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Status</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Hash Code</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y-2 divide-neutral-200">
@@ -583,7 +583,7 @@ export default function TransactionHistoryPage() {
 
                         {/* Amount */}
                         <td className="py-3 px-3 whitespace-nowrap font-heading font-black text-xs text-black">
-                          ₹{formatInr(entry.amountInr)}
+                          {formatInr(entry.amountInr)}
                         </td>
 
                         {/* Status */}
