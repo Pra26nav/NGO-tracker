@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useLedger } from "@/context/ledger-context";
 import { useEscrowContract } from "@/lib/contracts/useEscrowContract";
 import { ethToInr, formatInr } from "@/lib/currency";
+import { VERIFIER_API_BASE } from "@/lib/api-sync";
 import { ConnectWalletButton } from "@/components/ConnectWalletButton";
 import {
   ShieldCheck,
@@ -42,9 +43,8 @@ import {
 export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const ledger = useLedger();
-  const { activeRole } = ledger;
+  const { activeRole, apiSyncStatus, backendHealth } = ledger;
   const { vaultBalanceEth, isFrozen } = useEscrowContract();
 
   const isAuth = pathname === "/auth" || pathname === "/login";
@@ -176,26 +176,6 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
     return notifications.filter((n) => n.isUnread).length;
   }, [notifications]);
 
-  useEffect(() => {
-    let isMounted = true;
-    const checkState = async () => {
-      try {
-        const res = await fetch("http://127.0.0.1:8000/api/health", {
-          signal: AbortSignal.timeout(2000),
-        });
-        if (isMounted) setApiOnline(res.ok);
-      } catch {
-        if (isMounted) setApiOnline(false);
-      }
-    };
-    checkState();
-    const interval = setInterval(checkState, 10000);
-    return () => {
-      isMounted = false;
-      clearInterval(interval);
-    };
-  }, []);
-
   // Active navigation link checkers
   const isHomeActive = pathname === "/";
   const isProjectsActive = pathname?.startsWith("/projects") || pathname?.startsWith("/donate");
@@ -211,21 +191,20 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
       name: bankHolderName,
       upiId: bankUpiId,
       bankName: bankName,
-      accountNumber: bankAccountNumber.slice(-4),
-      ifscCode: bankIfsc,
-    });
-    ledger.saveUserProfile({
-      name: bankHolderName,
-      upiId: bankUpiId,
-      bankName: bankName,
       accountNumber: bankAccountNumber,
       ifscCode: bankIfsc,
     });
-    setBankFeedback("✓ Bank Account & UPI VPA Successfully Linked & Verified!");
+    if (backendHealth.online && backendHealth.mongodbConnected) {
+      setBankFeedback("✓ Bank Account & UPI VPA Linked & Synced to MongoDB Atlas!");
+    } else if (backendHealth.online) {
+      setBankFeedback("✓ Linked locally & in API memory (MongoDB Atlas disconnected).");
+    } else {
+      setBankFeedback("✓ Saved in browser only (Backend offline — not yet saved to MongoDB Atlas).");
+    }
     setTimeout(() => {
       setBankFeedback(null);
       ledger.setIsBankModalOpen(false);
-    }, 1200);
+    }, 1500);
   };
 
   const handleUnlinkBank = () => {
@@ -431,28 +410,53 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
 
       {/* Bottom Pinned Controls: Settings & Logout */}
       <div className="pt-3 border-t-2 border-black flex flex-col gap-2">
-        {/* Active Session Info Pill */}
-        {ledger.isAuthenticated && ledger.session && (
-          <div className="p-2.5 rounded-lg border-2 border-black bg-neutral-100 flex flex-col gap-1 text-[10px] font-mono">
+        {/* Active Session & Cloud DB Engine Status Pill */}
+        <div className="p-2.5 rounded-lg border-2 border-black bg-neutral-100 flex flex-col gap-1 text-[10px] font-mono">
+          {ledger.isAuthenticated && ledger.session ? (
+            <>
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-black/60 uppercase">ACTIVE SESSION</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded border border-black font-black text-[9px] uppercase ${
+                    ledger.session.role === "DONOR" ? "bg-emerald-200 text-emerald-950" : "bg-primary text-black"
+                  }`}
+                >
+                  {ledger.session.role}
+                </span>
+              </div>
+              <span className="font-black text-black truncate">{ledger.session.userId}</span>
+            </>
+          ) : (
             <div className="flex items-center justify-between">
-              <span className="font-bold text-black/60 uppercase">ACTIVE SESSION</span>
-              <span
-                className={`px-1.5 py-0.2 rounded border border-black font-black text-[9px] uppercase ${
-                  ledger.session.role === "DONOR" ? "bg-emerald-200 text-emerald-950" : "bg-primary text-black"
-                }`}
-              >
-                {ledger.session.role}
+              <span className="font-bold text-black/60 uppercase">VERIFIER SYNC</span>
+              <span className="px-1.5 py-0.2 rounded border border-black font-black text-[9px] uppercase bg-white text-black/70">
+                GUEST
               </span>
             </div>
-            <span className="font-black text-black truncate">{ledger.session.userId}</span>
-            <div className="flex items-center justify-between pt-1 border-t border-black/10 text-[9px]">
-              <span className="text-black/50 uppercase">DB ENGINE:</span>
-              <span className="font-black text-black truncate">
-                {ledger.backendHealth.mongodbConnected ? "ATLAS (LIVE)" : "IN-MEMORY FALLBACK"}
-              </span>
-            </div>
+          )}
+          <div className="flex items-center justify-between pt-1 border-t border-black/10 text-[9px] gap-1">
+            <span className="text-black/50 uppercase shrink-0">DB ENGINE:</span>
+            <span
+              className={`font-black truncate px-1.5 py-0.2 rounded border border-black ${
+                apiSyncStatus.isWaking || apiSyncStatus.mode === "checking"
+                  ? "bg-amber-200 text-black animate-pulse"
+                  : backendHealth.online && backendHealth.mongodbConnected
+                  ? "bg-emerald-200 text-emerald-950"
+                  : backendHealth.online
+                  ? "bg-amber-200 text-amber-950"
+                  : "bg-rose-200 text-rose-950"
+              }`}
+            >
+              {apiSyncStatus.isWaking || apiSyncStatus.mode === "checking"
+                ? "WAKING CLOUD DB..."
+                : backendHealth.online && backendHealth.mongodbConnected
+                ? "MONGODB ATLAS"
+                : backendHealth.online
+                ? "IN-MEMORY FALLBACK"
+                : "OFFLINE (LOCAL)"}
+            </span>
           </div>
-        )}
+        </div>
 
         {/* Settings Action Button */}
         <button
@@ -497,9 +501,9 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col w-full max-w-full overflow-x-clip">
-      {/* ── Top Bar Header (Uncluttered & Mobile Responsive) ────── */}
+      {/* ── Top Bar Header (Full-Width & Mobile Responsive) ────── */}
       <header className="sticky top-0 z-40 w-full bg-primary border-b-2 border-black">
-        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-2 sm:py-2.5">
+        <div className="w-full px-4 sm:px-6 lg:px-8 py-2 sm:py-2.5">
           <div className="flex items-center justify-between gap-2 md:gap-4 flex-wrap sm:flex-nowrap w-full">
             
             {/* Left: Mobile Drawer Trigger + Brand Logo & Title */}
@@ -1021,14 +1025,18 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
               </div>
             </div>
 
-            {/* Section 3: Relayer & Verification State */}
+            {/* Section 3: Escrow Contract Spec & Signer Quorum */}
             <div className="flex flex-col gap-2 p-3.5 rounded-xl border-2 border-black bg-neutral-50">
               <span className="font-heading font-black text-xs uppercase text-black">
-                3. ZERO-GAS RELAYER &amp; SIGNER QUORUM
+                3. HYBRID ESCROW ARCHITECTURE &amp; QUORUM
               </span>
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-black/60">Relayer Network:</span>
-                <span className="font-bold text-black">Polygon Amoy &amp; Base Sepolia</span>
+              <div className="flex items-center justify-between text-[11px] gap-2">
+                <span className="text-black/60 shrink-0">Contract Blueprint:</span>
+                <span className="font-bold text-black text-right">PurposeBoundEscrow.sol (Testnet-Ready)</span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] gap-2">
+                <span className="text-black/60 shrink-0">Proof &amp; Role Gate:</span>
+                <span className="font-bold text-black text-right">FastAPI Verifier + SHA-256 / bytes32</span>
               </div>
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-black/60">Verification Status:</span>
@@ -1047,31 +1055,63 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
 
             {/* Section 4: Database & Persistence Engine */}
             <div className="flex flex-col gap-2 p-3.5 rounded-xl border-2 border-black bg-neutral-50">
-              <span className="font-heading font-black text-xs uppercase text-black">
-                4. DATABASE &amp; PERSISTENCE ENGINE
-              </span>
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-black/60">Cluster Target:</span>
-                <span className="font-mono font-bold text-black">
-                  {ledger.backendHealth.mongodbConnected ? "MongoDB Atlas (Blackholeledger)" : "In-Memory Engine (Fallback)"}
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-heading font-black text-xs uppercase text-black">
+                  4. DATABASE &amp; PERSISTENCE ENGINE
+                </span>
+                <button
+                  type="button"
+                  onClick={() => ledger.retryBackendSync()}
+                  className="px-2 py-0.5 rounded border border-black bg-white hover:bg-neutral-100 font-mono text-[9px] font-black uppercase flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className={`w-2.5 h-2.5 ${apiSyncStatus.isWaking ? "animate-spin" : ""}`} />
+                  <span>SYNC</span>
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-black/60 shrink-0">Verifier API URL:</span>
+                <span className="font-mono font-bold text-black truncate text-right" title={VERIFIER_API_BASE}>
+                  {VERIFIER_API_BASE}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-black/60 shrink-0">Cluster Target:</span>
+                <span className="font-mono font-bold text-black text-right">
+                  {apiSyncStatus.isWaking || apiSyncStatus.mode === "checking"
+                    ? "Waking Cloud DB..."
+                    : backendHealth.online && backendHealth.mongodbConnected
+                    ? "MongoDB Atlas (Blackholeledger)"
+                    : backendHealth.online
+                    ? "In-Memory Fallback (Atlas Disconnected)"
+                    : "Offline (Browser Local Storage Only)"}
                 </span>
               </div>
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-black/60">Target Database:</span>
                 <span className="font-mono font-bold text-black">
-                  {ledger.backendHealth.dbName || "black_hole_ledger"}
+                  {backendHealth.dbName || "black_hole_ledger"}
                 </span>
               </div>
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-black/60">Engine Status:</span>
                 <span
                   className={`px-2 py-0.5 rounded border border-black font-mono text-[9px] font-black uppercase ${
-                    ledger.backendHealth.mongodbConnected
+                    apiSyncStatus.isWaking || apiSyncStatus.mode === "checking"
+                      ? "bg-amber-300 text-black animate-pulse"
+                      : backendHealth.online && backendHealth.mongodbConnected
                       ? "bg-emerald-300 text-emerald-950"
-                      : "bg-amber-200 text-amber-950"
+                      : backendHealth.online
+                      ? "bg-amber-200 text-amber-950"
+                      : "bg-rose-200 text-rose-950"
                   }`}
                 >
-                  {ledger.backendHealth.mongodbConnected ? "● ATLAS CONNECTED" : "● IN-MEMORY FALLBACK ACTIVE"}
+                  {apiSyncStatus.isWaking || apiSyncStatus.mode === "checking"
+                    ? "⏳ WAKING CLOUD DB..."
+                    : backendHealth.online && backendHealth.mongodbConnected
+                    ? "● MONGODB ATLAS"
+                    : backendHealth.online
+                    ? "● IN-MEMORY FALLBACK"
+                    : "● OFFLINE (LOCAL)"}
                 </span>
               </div>
             </div>

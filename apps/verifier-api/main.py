@@ -4,7 +4,7 @@ import hashlib
 import os
 import json
 from typing import List, Optional, Any, Dict
-from fastapi import FastAPI, UploadFile, File, Form, Request
+from fastapi import FastAPI, UploadFile, File, Form, Request, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image, ImageChops, ImageEnhance, ImageDraw
 import imagehash
@@ -28,7 +28,19 @@ from db import (
     mark_notification_read,
     get_proof_hash,
     insert_proof_hash,
+    find_duplicate_proof,
+    validate_proof_before_release,
+    mark_proof_released,
     hash_password,
+    verify_password,
+)
+from security import (
+    AuthContext,
+    create_session_token,
+    require_authenticated_user,
+    require_donor_role,
+    require_ngo_role,
+    assert_matching_user,
 )
 
 def load_seed_json():
@@ -270,6 +282,7 @@ def health():
     db_status = get_db_status()
     return {
         "status": "ok",
+        "version": "1.0.0",
         "mongodb": {
             "connected": db_status["connected"],
             "db_name": db_status["db_name"],
@@ -354,51 +367,68 @@ class ProofHashPayload(BaseModel):
 # ── 1. AUTH & USERS PERSISTENCE ENDPOINTS ───────────────────
 @app.post("/api/auth/register")
 async def register_user(req: RegisterRequest):
+    role = (req.role or "DONOR").strip().upper()
+    if role not in ("DONOR", "NGO"):
+        raise HTTPException(status_code=400, detail="Invalid role. Must be DONOR or NGO.")
+
     identifier = req.userId or req.email
     existing = await get_user_by_id_or_email(identifier)
     if existing:
-        return {"success": False, "message": "User with this identifier already exists"}
-    
+        raise HTTPException(status_code=409, detail="User with this identifier already exists.")
+
     saved = await save_user({
-        "userId": req.userId or f"USR-{req.role}-{int(datetime.now().timestamp())}",
+        "userId": req.userId or f"USR-{role}-{int(datetime.now().timestamp())}",
         "email": req.email,
         "password": req.password,
-        "role": req.role or "DONOR",
+        "role": role,
         "fullName": req.fullName or "",
         "organizationName": req.organizationName or "",
         "isVerified": True,
     })
+    token = create_session_token(saved["userId"], role)
     safe_user = {k: v for k, v in saved.items() if k != "password_hash"}
-    return {"success": True, "user": safe_user}
+    return {"success": True, "user": safe_user, "token": token}
 
 @app.post("/api/auth/login")
 async def login_user(req: LoginRequest):
-    identifier = req.userId or req.email or ""
+    identifier = (req.userId or req.email or "").strip()
     if not identifier:
-        return {"success": False, "message": "User ID or email is required"}
-    
+        raise HTTPException(status_code=400, detail="User ID or email is required.")
+
+    requested_role = (req.role or "DONOR").strip().upper()
+    if requested_role not in ("DONOR", "NGO"):
+        raise HTTPException(status_code=400, detail="Invalid role. Must be DONOR or NGO.")
+
     user = await get_user_by_id_or_email(identifier)
     if not user:
         user = await save_user({
-            "userId": req.userId or f"USR-{req.role or 'DONOR'}-8821",
+            "userId": req.userId or f"USR-{requested_role}-8821",
             "email": req.email or f"{identifier.lower()}@blackholeledger.org",
             "password": req.password,
-            "role": req.role or "DONOR",
-            "fullName": req.fullName or ("Verified Contributor" if req.role == "DONOR" else "Implementing Agency Officer"),
-            "organizationName": req.organizationName or ("Individual Donors Consortium" if req.role == "DONOR" else "Vidarbha Water Resilience Trust"),
+            "role": requested_role,
+            "fullName": req.fullName or ("Verified Contributor" if requested_role == "DONOR" else "Implementing Agency Officer"),
+            "organizationName": req.organizationName or ("Individual Donors Consortium" if requested_role == "DONOR" else "Vidarbha Water Resilience Trust"),
             "isVerified": True,
         })
     else:
-        if req.role and user.get("role") != req.role:
-            updated = await update_user_profile(user["userId"], {"role": req.role})
-            if updated:
-                user = updated
+        locked_role = str(user.get("role", "")).upper()
+        if req.role and locked_role and locked_role != requested_role:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Forbidden (403): Account '{user.get('userId')}' is permanently locked to '{locked_role}'. Cannot switch to '{requested_role}'.",
+            )
+        stored_pw_hash = user.get("password_hash")
+        if stored_pw_hash and not verify_password(req.password, stored_pw_hash):
+            raise HTTPException(status_code=401, detail="Invalid password for this account.")
 
+    locked = str(user.get("role", requested_role)).upper()
+    token = create_session_token(user["userId"], locked)
     safe_user = {k: v for k, v in user.items() if k != "password_hash"}
-    return {"success": True, "user": safe_user}
+    return {"success": True, "user": safe_user, "token": token}
 
 @app.get("/api/users/{user_id}")
-async def get_user_profile_endpoint(user_id: str):
+async def get_user_profile_endpoint(user_id: str, ctx: AuthContext = Depends(require_authenticated_user)):
+    assert_matching_user(ctx, user_id)
     user = await get_user_by_id_or_email(user_id)
     if not user:
         return {"success": False, "message": "User not found"}
@@ -406,7 +436,8 @@ async def get_user_profile_endpoint(user_id: str):
     return {"success": True, "user": safe_user}
 
 @app.post("/api/users/{user_id}/bank")
-async def link_user_bank(user_id: str, req: BankLinkRequest):
+async def link_user_bank(user_id: str, req: BankLinkRequest, ctx: AuthContext = Depends(require_authenticated_user)):
+    assert_matching_user(ctx, user_id)
     updates = {
         "linkedUpiOrBank": {
             "name": req.name,
@@ -424,12 +455,14 @@ async def link_user_bank(user_id: str, req: BankLinkRequest):
 
 # ── 2. USER ACTIVITY PERSISTENCE (WATCHLIST & FUNDED) ───────
 @app.get("/api/user-activity/{user_id}")
-async def get_activity(user_id: str):
+async def get_activity(user_id: str, ctx: AuthContext = Depends(require_authenticated_user)):
+    assert_matching_user(ctx, user_id)
     activity = await get_user_activity(user_id)
     return {"success": True, "activity": activity}
 
 @app.post("/api/user-activity/{user_id}")
-async def sync_activity(user_id: str, req: UserActivitySyncRequest):
+async def sync_activity(user_id: str, req: UserActivitySyncRequest, ctx: AuthContext = Depends(require_authenticated_user)):
+    assert_matching_user(ctx, user_id)
     saved = await save_user_activity(user_id, watchlist=req.watchlist, funded=req.funded)
     return {"success": True, "activity": saved}
 
@@ -446,7 +479,12 @@ async def list_hash_ledger(
     return {"success": True, "entries": entries, "count": len(entries)}
 
 @app.post("/api/hash-ledger")
-async def add_hash_ledger_entry(entry: HashLedgerEntryPayload):
+async def add_hash_ledger_entry(entry: HashLedgerEntryPayload, ctx: AuthContext = Depends(require_authenticated_user)):
+    if entry.type == "TRANCHE_RELEASE" and ctx.role != "DONOR":
+        raise HTTPException(
+            status_code=403,
+            detail=f"Forbidden (403): Recording TRANCHE_RELEASE disbursement requires DONOR role, not '{ctx.role}'.",
+        )
     saved = await insert_hash_ledger_entry(entry.dict())
     return {"success": True, "entry": saved}
 
@@ -457,12 +495,12 @@ async def list_notifications(userId: Optional[str] = None, limit: int = 50):
     return {"success": True, "notifications": notifs}
 
 @app.post("/api/notifications")
-async def create_notification(notif: NotificationPayload):
+async def create_notification(notif: NotificationPayload, ctx: AuthContext = Depends(require_authenticated_user)):
     saved = await insert_notification(notif.dict())
     return {"success": True, "notification": saved}
 
 @app.put("/api/notifications/{notification_id}/read")
-async def read_notification(notification_id: str):
+async def read_notification(notification_id: str, ctx: AuthContext = Depends(require_authenticated_user)):
     ok = await mark_notification_read(notification_id)
     return {"success": ok}
 
@@ -475,7 +513,17 @@ async def get_proof(hash_code: str):
     return {"success": True, "found": True, "proof": proof}
 
 @app.post("/api/proof-hashes")
-async def save_proof(proof: ProofHashPayload):
+async def save_proof(proof: ProofHashPayload, ctx: AuthContext = Depends(require_ngo_role)):
+    dup = await find_duplicate_proof(
+        hash_code=proof.hash,
+        invoice_no=proof.invoiceNo,
+        semantic_nullifier=proof.semanticNullifier,
+    )
+    if dup:
+        raise HTTPException(
+            status_code=409,
+            detail="Duplicate invoice or proof hash detected: already anchored in verification registry.",
+        )
     saved = await insert_proof_hash(proof.dict())
     return {"success": True, "proof": saved}
 
@@ -709,10 +757,10 @@ async def upload_custom_receipt(
     }
 
 @app.post("/api/verify-tranche-proof")
-async def verify_tranche_proof(request: Request):
+async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(require_ngo_role)):
     """
-    Forensic OCR, ELA pixel validation, and canonical bytes32 proof generator for PurposeBoundEscrow.sol.
-    Extracts invoice data, verifies tamper status, and anchors a permanent bytes32 workProofHash on-chain.
+    Forensic OCR, ELA pixel validation, duplicate-invoice/hash-mismatch guard, and canonical
+    bytes32 proof generator for PurposeBoundEscrow.sol. Restricted strictly to NGO role (403 for DONOR).
     """
     content_type = request.headers.get("content-type", "")
     
@@ -725,6 +773,7 @@ async def verify_tranche_proof(request: Request):
     tranche_cap_inr = 1000000.0
     category = "Water Infrastructure"
     is_forged_flag = False
+    expected_proof_hash: Optional[str] = None
 
     if "application/json" in content_type:
         try:
@@ -737,6 +786,8 @@ async def verify_tranche_proof(request: Request):
             tranche_cap_inr = float(body.get("trancheCapInr", body.get("tranche_cap", tranche_cap_inr)))
             category = str(body.get("category", category))
             is_forged_flag = bool(body.get("isForged", body.get("is_forged", False)))
+            if body.get("expectedProofHash") or body.get("submittedFileHash"):
+                expected_proof_hash = str(body.get("expectedProofHash") or body.get("submittedFileHash"))
         except Exception as e:
             print(f"JSON parsing error: {e}")
     else:
@@ -758,6 +809,8 @@ async def verify_tranche_proof(request: Request):
                 category = str(form.get("category"))
             if form.get("isForged") or form.get("is_forged"):
                 is_forged_flag = str(form.get("isForged") or form.get("is_forged")).lower() in ("true", "1")
+            if form.get("expectedProofHash") or form.get("submittedFileHash"):
+                expected_proof_hash = str(form.get("expectedProofHash") or form.get("submittedFileHash"))
             
             uploaded_file = form.get("file")
             if uploaded_file and hasattr(uploaded_file, "read"):
@@ -789,6 +842,7 @@ async def verify_tranche_proof(request: Request):
         extracted_text = f"VERIFIED_INVOICE:{invoice_no}|VENDOR:{vendor_name}|SUM:{invoiced_amount_inr:.2f}|CAT:{category}"
 
     is_tampered = is_forged_flag or ela_score > 15.0
+    is_over_budget = invoiced_amount_inr > tranche_cap_inr
 
     # Canonical bytes32 cryptographic proof hash
     canonical_payload = (
@@ -800,6 +854,18 @@ async def verify_tranche_proof(request: Request):
     raw_sha = hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
     work_proof_hash = "0x" + raw_sha
 
+    # Hash mismatch validation if caller supplied an expected hash
+    if expected_proof_hash and expected_proof_hash.strip().lower() != work_proof_hash.lower():
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "Hash mismatch detected",
+                "expectedProofHash": expected_proof_hash,
+                "computedProofHash": work_proof_hash,
+                "verdict": "REJECTED_HASH_MISMATCH",
+            },
+        )
+
     # Merkle Root and Semantic Nullifier for privacy & anti-double spend
     tax_id = f"GSTIN-27{vendor_name[:6].upper().replace(' ', '')}99Z"
     nullifier = generate_semantic_nullifier(tax_id, invoice_no, "2026-10-25", str(invoiced_amount_inr))
@@ -810,13 +876,53 @@ async def verify_tranche_proof(request: Request):
         f"Beneficiary Cluster Tender #{tender_id}"
     )
 
-    verdict = "APPROVED" if not is_tampered else "TAMPERED_CIRCUIT_BREAKER"
+    # Backend duplicate-invoice / duplicate-nullifier / duplicate-hash guard
+    duplicate_record = await find_duplicate_proof(
+        hash_code=work_proof_hash,
+        invoice_no=invoice_no,
+        semantic_nullifier=nullifier,
+    )
+    if duplicate_record or nullifier in GLOBAL_NULLIFIER_REGISTRY:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "Duplicate invoice or proof hash blocked by backend registry.",
+                "invoiceNo": invoice_no,
+                "workProofHash": work_proof_hash,
+                "semanticNullifier": nullifier,
+                "verdict": "REJECTED_DUPLICATE",
+            },
+        )
+
+    verdict = "APPROVED"
     failure_reason = None
     if is_tampered:
+        verdict = "TAMPERED_CIRCUIT_BREAKER"
         failure_reason = f"ELA Pixel Anomaly ({ela_score} > 15.0) detected on invoice digits. Circuit breaker armed."
+    elif is_over_budget:
+        verdict = "OVER_BUDGET_CIRCUIT_BREAKER"
+        failure_reason = f"Invoiced amount (₹{invoiced_amount_inr:,.0f}) exceeds tranche cap (₹{tranche_cap_inr:,.0f})."
+
+    # Persist verified or flagged proof record in backend registry
+    await insert_proof_hash({
+        "hash": work_proof_hash,
+        "tenderId": tender_id,
+        "trancheIndex": tranche_index,
+        "vendorName": vendor_name,
+        "invoiceNo": invoice_no,
+        "invoicedAmountInr": invoiced_amount_inr,
+        "semanticNullifier": nullifier,
+        "merkleRoot": merkle_root,
+        "verdict": verdict,
+        "isTampered": is_tampered,
+        "submittedBy": ctx.user_id,
+    })
+
+    if not is_tampered and not is_over_budget:
+        GLOBAL_NULLIFIER_REGISTRY[nullifier] = f"Tender #{tender_id} Tranche #{tranche_index} ({invoice_no})"
 
     return {
-        "success": True,
+        "success": not is_tampered and not is_over_budget,
         "workProofHash": work_proof_hash,
         "tenderId": tender_id,
         "trancheIndex": tranche_index,
@@ -832,7 +938,7 @@ async def verify_tranche_proof(request: Request):
         "verdict": verdict,
         "failureReason": failure_reason,
         "canonicalPayload": canonical_payload,
-        "anchoredOnChain": True,
+        "anchoredOnChain": not is_tampered and not is_over_budget,
         "network": "Polygon Amoy & Base Sepolia",
         "contractAddress": "0x3Af19B02cD319985E1e012399F319114d5e56E1"
     }

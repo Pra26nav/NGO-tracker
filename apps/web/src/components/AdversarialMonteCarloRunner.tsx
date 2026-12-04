@@ -14,6 +14,7 @@ import {
   Layers,
 } from "lucide-react";
 import { useLedger } from "@/context/ledger-context";
+import { verifierFetch } from "@/lib/api-sync";
 
 interface AdversarialItem {
   id: string;
@@ -73,14 +74,16 @@ export function AdversarialMonteCarloRunner({
   const fetchSimulation = async () => {
     setIsRunning(true);
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/simulation/run-100-attack");
-      if (res.ok) {
-        const data = await res.json();
+      const res = await verifierFetch<SimulationReport>("/api/simulation/run-100-attack");
+      if (res.ok && res.data) {
+        const data = res.data;
         setReport(data);
         if (onSimulationRun) onSimulationRun(data);
         if (data.escrowStatusFinal === "FROZEN") {
           ledger.freezeEscrow(data.freezeReason || "Adversarial simulation attack detected");
         }
+      } else {
+        throw new Error(res.error || "Simulation API unavailable");
       }
     } catch {
       // Fallback generator if offline

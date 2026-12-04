@@ -48,7 +48,7 @@ export default function HomePage() {
 
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-20">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
+      <div className="w-full px-4 sm:px-6 lg:px-8 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
         
         {/* ── Hero Section with Active Session Summary ────────────── */}
         <div className="card-brutal p-4 sm:p-8 rounded-2xl border-2 border-black bg-white shadow-brutal flex flex-col gap-5 sm:gap-6">
@@ -104,9 +104,11 @@ export default function HomePage() {
 
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
             <p className="font-body text-sm sm:text-base text-black/80 max-w-2xl leading-relaxed">
-              Welcome to the institutional escrow clearinghouse for verifiable rural development. Capital is held in
-              immutable smart contracts and disbursed exclusively upon forensic milestone verification, anti-duplicate bill
-              checks, and quorum release acknowledgments.
+              Welcome to the hybrid philanthropic escrow clearinghouse for verifiable rural development. FastAPI computes
+              deterministic SHA-256 / <code className="font-mono text-xs bg-neutral-100 px-1 rounded">bytes32</code> proofs
+              and enforces role locks, MongoDB Atlas persists the immutable-style audit ledger, and{" "}
+              <code className="font-mono text-xs bg-neutral-100 px-1 rounded">PurposeBoundEscrow.sol</code> defines the
+              milestone release specification.
             </p>
 
             <Link
@@ -247,9 +249,10 @@ export default function HomePage() {
                 </div>
               </div>
               <p className="font-body text-xs text-black/80 leading-relaxed">
-                All donor contributions (fiat or crypto) are locked into smart contract custody on Base Sepolia and Polygon Amoy.
-                Neither the NGO nor the vendors can withdraw funds prematurely. Capital remains earmarked strictly to specific
-                infrastructure line items with a hard cap of <strong>₹1,34,64,000</strong>.
+                Donor contributions (INR UPI &amp; bank transfers) are validated by the FastAPI verifier, persisted in
+                MongoDB Atlas (<code className="font-mono text-[11px]">hash_ledger</code>), and governed by the{" "}
+                <code className="font-mono text-[11px]">PurposeBoundEscrow.sol</code> contract specification (testnet-ready)
+                with a hard cluster cap of <strong>₹1,34,64,000</strong>.
               </p>
               <div className="p-2.5 rounded-lg border border-black/20 bg-neutral-50 text-[11px] font-bold text-black/70 flex flex-wrap items-center justify-between gap-1">
                 <span>Vault Enforcement:</span>
@@ -295,9 +298,10 @@ export default function HomePage() {
                 </div>
               </div>
               <p className="font-body text-xs text-black/80 leading-relaxed">
-                Contractors must upload invoice PDFs and geotagged field progress photos. The system generates a SHA-256
-                hash nullifier for every file. If an implementing agency or contractor attempts to submit an invoice or
-                photo already utilized in another ward or tender, the gate intercepts and freezes the tranche instantly.
+                NGO officers upload invoice PDFs and geotagged field progress photos. FastAPI generates a deterministic
+                SHA-256 / <code className="font-mono text-[11px]">bytes32</code> digest and semantic nullifier persisted in
+                MongoDB Atlas (<code className="font-mono text-[11px]">proof_hashes</code>). Duplicate bills or hash
+                mismatches return <code className="font-mono text-[11px]">HTTP 409</code> and freeze the tranche.
               </p>
               <div className="p-2.5 rounded-lg border border-black/20 bg-neutral-50 text-[11px] font-bold text-black/70 flex flex-wrap items-center justify-between gap-1">
                 <span>Collision Protection:</span>

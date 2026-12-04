@@ -130,8 +130,8 @@ export default function TransactionHistoryPage() {
   return (
     <div className="min-h-screen bg-[#FDFBF7] text-black font-sans pb-16">
       {/* ── Sub-header / Breadcrumb Bar ────────────────────────── */}
-      <div className="bg-white border-b-2 border-black sticky top-[57px] z-20 px-3 sm:px-6 py-2.5">
-        <div className="max-w-[1400px] mx-auto flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+      <div className="bg-white border-b-2 border-black sticky top-[57px] z-20 px-4 sm:px-6 lg:px-8 py-2.5">
+        <div className="w-full flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 font-mono text-[11px] sm:text-xs font-bold text-black/70 min-w-0">
             <Link href="/" className="hover:text-black transition-colors shrink-0">
               HOME
@@ -156,7 +156,7 @@ export default function TransactionHistoryPage() {
         </div>
       </div>
 
-      <div className="max-w-[1400px] mx-auto px-3 sm:px-6 pt-5 sm:pt-6 flex flex-col gap-5 sm:gap-6">
+      <div className="w-full px-4 sm:px-6 lg:px-8 pt-5 sm:pt-6 flex flex-col gap-5 sm:gap-6">
         {/* ── Hero Banner ────────────────────────────────────────── */}
         <div className="bg-white border-2 border-black rounded-xl p-4 sm:p-6 shadow-brutal">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -170,7 +170,7 @@ export default function TransactionHistoryPage() {
                 </h1>
               </div>
               <p className="font-body text-xs sm:text-sm text-black/80 max-w-3xl leading-relaxed">
-                Immutable SHA-256 state history binding every INR donor settlement, milestone vendor disbursement, and intercepted malpractice attempt directly to purpose-bound escrow contracts.
+                FastAPI cryptographic SHA-256 / <code className="font-mono text-xs bg-neutral-100 px-1 rounded">bytes32</code> state ledger persisted in MongoDB Atlas (<code className="font-mono text-xs bg-neutral-100 px-1 rounded">hash_ledger</code>) and formatted for the <code className="font-mono text-xs bg-neutral-100 px-1 rounded">PurposeBoundEscrow.sol</code> milestone contract specification.
               </p>
             </div>
 
@@ -355,8 +355,11 @@ export default function TransactionHistoryPage() {
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded border border-black bg-emerald-100 text-emerald-950 font-mono text-[10px] font-black uppercase">
-                      ✓ IMMUTABLE STATE VERIFIED
+                    <span
+                      className="px-2 py-0.5 rounded border border-black bg-emerald-100 text-emerald-950 font-mono text-[10px] font-black uppercase"
+                      title="SHA-256 / bytes32 digest verified by FastAPI, persisted in MongoDB Atlas, and formatted for PurposeBoundEscrow.sol (off-chain audit record)"
+                    >
+                      ✓ SHA-256 DIGEST VERIFIED (ATLAS + SPEC)
                     </span>
                     <button
                       type="button"

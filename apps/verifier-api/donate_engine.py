@@ -5,9 +5,10 @@ import io
 import base64
 from typing import Optional, Dict, Any, List
 from enum import Enum
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 from PIL import Image, ImageDraw
+from security import AuthContext, require_donor_role, require_authenticated_user
 
 class ContributionType(str, Enum):
     MONEY = "MONEY"
@@ -413,7 +414,7 @@ def get_donate_options():
     }
 
 @router.post("/simulate-deposit")
-def simulate_deposit(req: DepositRequest):
+def simulate_deposit(req: DepositRequest, ctx: AuthContext = Depends(require_donor_role)):
     purpose = next((p for p in SUPPORTED_PURPOSES if p["id"] == req.purposeId), SUPPORTED_PURPOSES[0])
     
     # Calculate amounts & check contribution type
@@ -619,7 +620,7 @@ def get_volunteer_services():
     }
 
 @router.post("/log-volunteer-service")
-def log_volunteer_service(req: LogVolunteerRequest):
+def log_volunteer_service(req: LogVolunteerRequest, ctx: AuthContext = Depends(require_authenticated_user)):
     """
     Directly logs a professional volunteer service contribution to the project.
     """

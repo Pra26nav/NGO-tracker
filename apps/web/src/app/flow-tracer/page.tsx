@@ -803,7 +803,7 @@ function FlowTracerInner() {
 
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-16">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 flex flex-col gap-5 sm:gap-6">
+      <div className="w-full px-4 sm:px-6 lg:px-8 pt-5 sm:pt-8 flex flex-col gap-5 sm:gap-6">
         
         {/* Header Section */}
         <div className="flex flex-col gap-3">
@@ -1483,7 +1483,7 @@ function FlowTracerInner() {
                     {selectedMovement.isMisuse ? "INTERCEPTED MISUSE ALERT // CIRCUIT BREAKER" : "ESCROW TRANSACTION FORENSIC INSPECTOR"}
                   </h3>
                   <p className="font-mono text-xs text-black/60">
-                    PurposeBoundEscrow.sol • Base Sepolia / Polygon Amoy On-Chain Record
+                    FastAPI Forensic Record • MongoDB Atlas Synced • PurposeBoundEscrow.sol Spec
                   </p>
                 </div>
               </div>
@@ -1684,7 +1684,7 @@ function FlowTracerInner() {
             </div>
 
             <div className="border-2 border-black rounded-lg p-3 bg-emerald-50 font-mono text-xs text-emerald-950 leading-relaxed">
-              ✓ <span className="font-bold">Cryptographically Verified:</span> 100% of funds for this milestone are locked directly to the tender cap and release is restricted to verified vendor bills via PurposeBoundEscrow.sol.
+              ✓ <span className="font-bold">Cryptographically Verified (Hybrid Architecture):</span> 100% of funds for this milestone are tracked against the tender cap in MongoDB Atlas, verified via FastAPI SHA-256 / <code className="font-mono">bytes32</code> proof checks, and bound to <code className="font-mono">PurposeBoundEscrow.sol</code> release rules.
             </div>
 
             <button

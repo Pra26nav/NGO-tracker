@@ -14,6 +14,7 @@ import {
   DollarSign,
   PieChart,
 } from "lucide-react";
+import { verifierFetch } from "@/lib/api-sync";
 
 interface CharityRecord {
   taxId: string;
@@ -51,9 +52,9 @@ export function CharityIntelligenceDrawer({
     const fetchRegistries = async () => {
       setLoading(true);
       try {
-        const res = await fetch("http://localhost:8000/api/intelligence/all");
-        if (res.ok && isMounted) {
-          const data = await res.json();
+        const res = await verifierFetch<{ records?: CharityRecord[] }>("/api/intelligence/all");
+        if (res.ok && res.data && isMounted) {
+          const data = res.data;
           setAllRecords(data.records || []);
           if (data.records && data.records.length > 0) {
             setSelectedRecord(data.records[0]);

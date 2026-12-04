@@ -27,9 +27,16 @@ MEMORY_PROOF_HASHES: Dict[str, Dict[str, Any]] = {}
 
 
 def hash_password(password: str) -> str:
-    """Deterministic salted hash for demo passwords."""
-    salt = "BHL_SALT_2026_SECURE"
+    """Deterministic salted hash for user passwords."""
+    salt = os.getenv("AUTH_SALT") or os.getenv("AUTH_SECRET") or "BHL_SALT_2026_SECURE"
     return hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Constant-time password hash comparison."""
+    import hmac
+    candidate = hash_password(password)
+    return hmac.compare_digest(candidate, stored_hash or "")
 
 
 def sanitize_doc(doc: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -350,7 +357,9 @@ async def mark_notification_read(notification_id: str) -> bool:
 
 # ── PROOF HASHES COLLECTION ──────────────────────────────────────
 async def get_proof_hash(hash_code: str) -> Optional[Dict[str, Any]]:
-    clean_hash = hash_code.strip().lower()
+    clean_hash = (hash_code or "").strip().lower()
+    if not clean_hash:
+        return None
     if is_mongo_connected and mongo_db is not None:
         try:
             doc = await mongo_db["proof_hashes"].find_one({"hash": clean_hash})
@@ -361,23 +370,167 @@ async def get_proof_hash(hash_code: str) -> Optional[Dict[str, Any]]:
     return MEMORY_PROOF_HASHES.get(clean_hash)
 
 
-async def insert_proof_hash(proof: Dict[str, Any]) -> Dict[str, Any]:
-    clean = dict(proof)
-    h = clean.get("hash", "").strip().lower()
-    clean["hash"] = h
-    clean["createdAt"] = clean.get("createdAt") or datetime.now(timezone.utc).isoformat()
+async def find_duplicate_proof(
+    hash_code: Optional[str] = None,
+    invoice_no: Optional[str] = None,
+    semantic_nullifier: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Detect duplicate proof hashes, reused invoice numbers, or duplicate semantic nullifiers
+    across MongoDB Atlas or the in-memory fallback store.
+    """
+    clean_hash = (hash_code or "").strip().lower()
+    clean_inv = (invoice_no or "").strip().upper()
+    clean_nullifier = (semantic_nullifier or "").strip().lower()
 
     if is_mongo_connected and mongo_db is not None:
         try:
-            await mongo_db["proof_hashes"].update_one(
-                {"hash": h},
-                {"$set": clean},
-                upsert=True
-            )
+            or_clauses: List[Dict[str, Any]] = []
+            if clean_hash:
+                or_clauses.append({"hash": clean_hash})
+            if clean_inv:
+                or_clauses.append({"invoiceNoNormalized": clean_inv})
+            if clean_nullifier:
+                or_clauses.append({"semanticNullifier": clean_nullifier})
+            if or_clauses:
+                doc = await mongo_db["proof_hashes"].find_one({"$or": or_clauses})
+                if doc:
+                    return sanitize_doc(doc)
+        except Exception as e:
+            print(f"[MongoDB] find_duplicate_proof error: {e}")
+
+    for rec in MEMORY_PROOF_HASHES.values():
+        if clean_hash and rec.get("hash", "").strip().lower() == clean_hash:
+            return dict(rec)
+        if clean_inv and rec.get("invoiceNoNormalized", "").strip().upper() == clean_inv:
+            return dict(rec)
+        if clean_nullifier and (rec.get("semanticNullifier") or "").strip().lower() == clean_nullifier:
+            return dict(rec)
+    return None
+
+
+async def insert_proof_hash(proof: Dict[str, Any], allow_overwrite: bool = False) -> Dict[str, Any]:
+    clean = dict(proof)
+    h = (clean.get("hash") or "").strip().lower()
+    clean["hash"] = h
+    inv_norm = (clean.get("invoiceNo") or "").strip().upper()
+    if inv_norm:
+        clean["invoiceNoNormalized"] = inv_norm
+    if clean.get("semanticNullifier"):
+        clean["semanticNullifier"] = str(clean["semanticNullifier"]).strip().lower()
+    clean["createdAt"] = clean.get("createdAt") or datetime.now(timezone.utc).isoformat()
+    clean.setdefault("released", False)
+
+    if is_mongo_connected and mongo_db is not None:
+        try:
+            if allow_overwrite:
+                await mongo_db["proof_hashes"].update_one(
+                    {"hash": h},
+                    {"$set": clean},
+                    upsert=True,
+                )
+            else:
+                await mongo_db["proof_hashes"].update_one(
+                    {"hash": h},
+                    {"$setOnInsert": clean},
+                    upsert=True,
+                )
             return clean
         except Exception as e:
             print(f"[MongoDB] insert_proof_hash error: {e}")
 
-    MEMORY_PROOF_HASHES[h] = clean
+    if allow_overwrite or h not in MEMORY_PROOF_HASHES:
+        MEMORY_PROOF_HASHES[h] = clean
     return clean
+
+
+async def mark_proof_released(hash_code: str, release_tx_hash: str, tranche_id: Optional[int] = None) -> None:
+    clean_hash = (hash_code or "").strip().lower()
+    if not clean_hash:
+        return
+    updates = {
+        "released": True,
+        "releasedTxHash": release_tx_hash,
+        "releasedTrancheId": tranche_id,
+        "releasedAt": datetime.now(timezone.utc).isoformat(),
+    }
+    if is_mongo_connected and mongo_db is not None:
+        try:
+            await mongo_db["proof_hashes"].update_one({"hash": clean_hash}, {"$set": updates})
+        except Exception as e:
+            print(f"[MongoDB] mark_proof_released error: {e}")
+
+    if clean_hash in MEMORY_PROOF_HASHES:
+        MEMORY_PROOF_HASHES[clean_hash].update(updates)
+
+
+async def validate_proof_before_release(
+    work_proof_hash: Optional[str],
+    invoice_no: Optional[str] = None,
+    tender_id: Optional[int] = None,
+    expected_amount_inr: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Backend security gate executed before releasing tranche funds:
+    - Requires a verified proof hash stored in proof_hashes
+    - Rejects unverified / missing proof hashes (400)
+    - Rejects hash mismatches against stored invoice/tender/amount (409)
+    - Rejects already-released / duplicate invoices or proof hashes (409)
+    - Rejects tampered proofs (422)
+    """
+    clean_hash = (work_proof_hash or "").strip().lower()
+    if not clean_hash or not clean_hash.startswith("0x") or len(clean_hash) < 18:
+        return {
+            "valid": False,
+            "status_code": 400,
+            "reason": "Missing or malformed workProofHash: backend proof verification is required before releasing tranche funds.",
+        }
+
+    stored = await get_proof_hash(clean_hash)
+    if not stored:
+        return {
+            "valid": False,
+            "status_code": 409,
+            "reason": "Hash mismatch / unverified proof: workProofHash does not match any backend-verified proof record.",
+        }
+
+    if stored.get("isTampered") or stored.get("verdict") != "APPROVED":
+        return {
+            "valid": False,
+            "status_code": 422,
+            "reason": f"Proof blocked by forensic gate: verdict is '{stored.get('verdict')}'.",
+        }
+
+    if stored.get("released"):
+        return {
+            "valid": False,
+            "status_code": 409,
+            "reason": "Duplicate release blocked: this proof hash has already been used for a previous tranche payout.",
+        }
+
+    if invoice_no and stored.get("invoiceNoNormalized"):
+        if invoice_no.strip().upper() != stored["invoiceNoNormalized"].strip().upper():
+            return {
+                "valid": False,
+                "status_code": 409,
+                "reason": "Hash mismatch: submitted invoiceNo does not match the anchored proof record.",
+            }
+
+    if tender_id is not None and stored.get("tenderId") is not None:
+        if int(tender_id) != int(stored["tenderId"]):
+            return {
+                "valid": False,
+                "status_code": 409,
+                "reason": f"Hash mismatch: proof belongs to Tender #{stored.get('tenderId')}, not Tender #{tender_id}.",
+            }
+
+    if expected_amount_inr is not None and stored.get("invoicedAmountInr") is not None:
+        if abs(float(expected_amount_inr) - float(stored["invoicedAmountInr"])) > 1.0:
+            return {
+                "valid": False,
+                "status_code": 409,
+                "reason": "Hash mismatch: claimed disbursement amount does not match verified invoice amount.",
+            }
+
+    return {"valid": True, "proof": stored}
 

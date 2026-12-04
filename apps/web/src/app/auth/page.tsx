@@ -32,7 +32,7 @@ export default function AuthPage() {
   // Core Required Form Fields
   const [userId, setUserId] = useState("USR-DONOR-8821");
   const [email, setEmail] = useState("donor@blackholeledger.org");
-  const [password, setPassword] = useState("EscrowPass#2026");
+  const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [fullName, setFullName] = useState("");
   const [organizationName, setOrganizationName] = useState("");
@@ -53,7 +53,7 @@ export default function AuthPage() {
     setErrorMessage(null);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
 
@@ -82,26 +82,31 @@ export default function AuthPage() {
 
     setIsSubmitting(true);
 
+    // Lock user session in ledger context and validate role/credentials against FastAPI backend
+    const res = await ledger.login({
+      userId: cleanUserId,
+      email: cleanEmail,
+      role,
+      password,
+      mode,
+      fullName: fullName || (role === "DONOR" ? "Institutional Contributor" : "Implementing Agency Officer"),
+      organizationName: organizationName || (role === "DONOR" ? "Individual Donors Consortium" : "Vidarbha Water Resilience Trust"),
+    });
+
+    setIsSubmitting(false);
+
+    if (!res.success) {
+      setErrorMessage(res.error || "Authentication failed. Please check credentials and locked role.");
+      return;
+    }
+
+    setSuccessMessage(
+      `Session locked as ${role === "DONOR" ? "Donor View" : "NGO Portal"} (${cleanUserId}). Entering workspace...`
+    );
+
     setTimeout(() => {
-      setIsSubmitting(false);
-
-      // Lock user session in ledger context and persist
-      ledger.login({
-        userId: cleanUserId,
-        email: cleanEmail,
-        role,
-        fullName: fullName || (role === "DONOR" ? "Institutional Contributor" : "Implementing Agency Officer"),
-        organizationName: organizationName || (role === "DONOR" ? "Individual Donors Consortium" : "Vidarbha Water Resilience Trust"),
-      });
-
-      setSuccessMessage(
-        `Session locked as ${role === "DONOR" ? "Donor View" : "NGO Portal"} (${cleanUserId}). Entering workspace...`
-      );
-
-      setTimeout(() => {
-        router.push("/projects");
-      }, 700);
-    }, 400);
+      router.push("/projects");
+    }, 500);
   };
 
   return (

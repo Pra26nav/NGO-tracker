@@ -80,7 +80,7 @@ export function ZKProofInspector({
       siblingHash: null,
       siblingPosition: null,
       siblingLabel: null,
-      detail: "Anchored on Ethereum L1 PurposeBoundEscrow.sol & NullifierRegistry.sol",
+      detail: "Verified off-chain via FastAPI & formatted for PurposeBoundEscrow.sol / NullifierRegistry.sol",
       isVerified: activeStep >= 4,
     },
   ];

@@ -21,6 +21,7 @@ import {
   Cpu,
 } from "lucide-react";
 import type { FundNode, FundEdge, FundGraphData } from "@shared/types";
+import { verifierFetch } from "@/lib/api-sync";
 
 interface CanonicalFundGraphProps {
   campaignId?: number;
@@ -44,17 +45,15 @@ export function CanonicalFundGraph({
     const fetchGraph = async () => {
       setLoading(true);
       try {
-        const res = await fetch(
-          `http://localhost:8000/api/provenance/graph/${campaignId}?is_skimming=${isSkimmingSimulated}`,
-          { signal: AbortSignal.timeout(2500) }
+        const res = await verifierFetch<FundGraphData>(
+          `/api/provenance/graph/${campaignId}?is_skimming=${isSkimmingSimulated}`
         );
-        if (res.ok && isMounted) {
-          const data = await res.json();
-          setGraphData(data);
+        if (res.ok && res.data && isMounted) {
+          setGraphData(res.data);
           setLoading(false);
           return;
         }
-      } catch (err) {
+      } catch {
         // Graceful offline fallback
       }
 

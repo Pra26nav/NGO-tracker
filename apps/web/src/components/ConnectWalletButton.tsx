@@ -109,9 +109,9 @@ export function ConnectWalletButton({ className = "" }: { className?: string }) 
       `Account Number: ${userProfile.accountNumber ? `•••• •••• ${userProfile.accountNumber.slice(-4)}` : "•••• •••• 4092"}\n` +
       `IFSC: ${userProfile.ifscCode || "HDFC0001234"}\n` +
       `Linked UPI VPA: ${userProfile.upiId || "N/A"}\n` +
-      `Escrow Settlement Status: Verified & Active (Polygon Amoy Anchored)\n` +
+      `Escrow Registry Status: Verified & Active (FastAPI + MongoDB Atlas Synced)\n` +
       `Timestamp: ${new Date().toUTCString()}\n` +
-      `Smart Contract Guard: PurposeBoundEscrow.sol (Zero NGO Diversion)\n`;
+      `Escrow Contract Blueprint: PurposeBoundEscrow.sol (Testnet-Ready Spec · Zero NGO Diversion)\n`;
 
     const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -252,8 +252,11 @@ export function ConnectWalletButton({ className = "" }: { className?: string }) 
               <div className="flex items-center justify-between border-t border-black/15 pt-1.5">
                 <span className="text-[10px] uppercase font-bold text-black/70">Escrow Settlement Status:</span>
                 {userProfile.isLinked ? (
-                  <span className="font-bold text-emerald-800 text-[10px] bg-emerald-100 px-1.5 py-0.5 rounded border border-emerald-500/50">
-                    🟢 Verified &amp; Linked (Polygon Amoy Anchored)
+                  <span
+                    className="font-bold text-emerald-800 text-[10px] bg-emerald-100 px-1.5 py-0.5 rounded border border-emerald-500/50"
+                    title="Persisted in MongoDB Atlas / FastAPI Verifier and bound to PurposeBoundEscrow.sol specification"
+                  >
+                    🟢 Verified &amp; Linked (Atlas + Escrow Spec)
                   </span>
                 ) : (
                   <span className="font-bold text-amber-900 text-[10px] bg-amber-100 px-1.5 py-0.5 rounded border border-amber-400">

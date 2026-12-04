@@ -6,7 +6,12 @@
 
 ## 1. Executive Summary & Repository Topology
 
-The **Black Hole Ledger** is an existing, functional monorepo designed for Theme 4, Problem Statement 2 (Cascade '26): *Cryptographic verification of NGO fund flows, purpose-bound escrow locking, off-chain receipt de-duplication, and autonomous circuit breaking*.
+The **Black Hole Ledger** is a hybrid philanthropic escrow & forensic compliance monorepo designed for Theme 4, Problem Statement 2 (Cascade '26): *Cryptographic verification of NGO fund flows, purpose-bound escrow locking, off-chain receipt de-duplication, and autonomous circuit breaking*.
+
+### Hybrid Runtime Architecture (Production Demo & Verification Boundary)
+- **Cryptographic Verification & Role Enforcement (`apps/verifier-api`, FastAPI):** Generates deterministic SHA-256 / `bytes32` work-proof digests, semantic nullifiers, DCT perceptual hashes, and ELA pixel-anomaly heatmaps; enforces `DONOR` vs `NGO` role locks (`HTTP 403`) and blocks duplicate invoices / hash mismatches (`HTTP 409`) prior to tranche release.
+- **Immutable-Style Audit Persistence (`MongoDB Atlas`, db `black_hole_ledger`):** Stores `users`, `user_activity`, `hash_ledger`, `notifications`, and `proof_hashes` via `pymongo.AsyncMongoClient` (with automatic in-memory fallback when offline).
+- **Smart Contract Blueprint (`packages/contracts/PurposeBoundEscrow.sol` & `NullifierRegistry.sol`):** Solidity `^0.8.20` escrow & nullifier specification designed for EVM testnets (Base Sepolia / Polygon Amoy); live browser/API workflows verify and persist `bytes32`-compatible hashes off-chain in FastAPI + MongoDB Atlas without claiming unverified live mainnet settlement.
 
 The repository is organized as a zero-conflict monorepo using **pnpm workspaces** and **Turborepo**:
 

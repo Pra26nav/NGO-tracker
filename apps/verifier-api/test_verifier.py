@@ -1,11 +1,13 @@
 """
-Test suite for FastAPI Verifier API endpoints and circuit-breaker logic.
+Test suite for FastAPI Verifier API endpoints, role-lock security (403),
+duplicate-invoice / hash-mismatch gates, and circuit-breaker logic.
 """
 import hashlib
 from fastapi.testclient import TestClient
 from main import app
 
 client = TestClient(app)
+
 
 def test_health_check():
     response = client.get("/health")
@@ -14,11 +16,13 @@ def test_health_check():
     assert data["status"] == "ok"
     assert "version" in data
 
+
 def test_hash_computation_deterministic():
     content = b"Test invoice payload with vendor GSTIN-27WATER9988Z"
     expected = hashlib.sha256(content).hexdigest()
     actual = hashlib.sha256(content).hexdigest()
     assert actual == expected
+
 
 def test_over_budget_circuit_breaker_logic():
     tranche_cap_inr = 1000000
@@ -28,5 +32,185 @@ def test_over_budget_circuit_breaker_logic():
 
     assert variance == 500000
     assert variance_pct == 50.0
-    # Over budget trips circuit breaker
     assert demanded_amount_inr > tranche_cap_inr
+
+
+def test_role_locked_403_parity():
+    # Register/login distinct locked DONOR and NGO sessions
+    donor_res = client.post(
+        "/api/auth/login",
+        json={
+            "userId": "TEST-DONOR-SEC-01",
+            "email": "sec-donor@blackholeledger.org",
+            "password": "StrongPassword#123",
+            "role": "DONOR",
+        },
+    )
+    assert donor_res.status_code == 200
+    donor_token = donor_res.json()["token"]
+
+    ngo_res = client.post(
+        "/api/auth/login",
+        json={
+            "userId": "TEST-NGO-SEC-01",
+            "email": "sec-ngo@blackholeledger.org",
+            "password": "StrongPassword#123",
+            "role": "NGO",
+        },
+    )
+    assert ngo_res.status_code == 200
+    ngo_token = ngo_res.json()["token"]
+
+    # Locked DONOR account cannot re-login as NGO (HTTP 403)
+    switch_attempt = client.post(
+        "/api/auth/login",
+        json={
+            "userId": "TEST-DONOR-SEC-01",
+            "email": "sec-donor@blackholeledger.org",
+            "password": "StrongPassword#123",
+            "role": "NGO",
+        },
+    )
+    assert switch_attempt.status_code == 403
+
+    # Unauthenticated request to protected route returns HTTP 401
+    unauth = client.post("/api/verify-tranche-proof", json={"invoiceNo": "INV-SEC-001"})
+    assert unauth.status_code == 401
+
+    # DONOR attempting NGO-only proof submission returns HTTP 403
+    donor_proof = client.post(
+        "/api/verify-tranche-proof",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={"invoiceNo": "INV-SEC-002", "invoicedAmountInr": 120000},
+    )
+    assert donor_proof.status_code == 403
+
+    # DONOR attempting NGO-only statement upload returns HTTP 403
+    donor_stmt = client.post(
+        "/api/dashboard/statement-upload",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={"daysAgo": 0},
+    )
+    assert donor_stmt.status_code == 403
+
+    # NGO attempting DONOR-only tranche release returns HTTP 403
+    ngo_release = client.post(
+        "/api/dashboard/release-next-tranche",
+        headers={"Authorization": f"Bearer {ngo_token}"},
+        json={"workProofHash": "0x" + "a" * 64},
+    )
+    assert ngo_release.status_code == 403
+
+    # NGO attempting DONOR-only donation lock returns HTTP 403
+    ngo_lock = client.post(
+        "/api/dashboard/lock-donation",
+        headers={"Authorization": f"Bearer {ngo_token}"},
+        data={"amount_eth": "10.0"},
+    )
+    assert ngo_lock.status_code == 403
+
+
+def test_duplicate_invoice_and_hash_mismatch_gates():
+    ngo_res = client.post(
+        "/api/auth/login",
+        json={
+            "userId": "TEST-NGO-SEC-02",
+            "email": "sec-ngo2@blackholeledger.org",
+            "password": "StrongPassword#123",
+            "role": "NGO",
+        },
+    )
+    ngo_token = ngo_res.json()["token"]
+
+    donor_res = client.post(
+        "/api/auth/login",
+        json={
+            "userId": "TEST-DONOR-SEC-02",
+            "email": "sec-donor2@blackholeledger.org",
+            "password": "StrongPassword#123",
+            "role": "DONOR",
+        },
+    )
+    donor_token = donor_res.json()["token"]
+
+    # 1. Hash mismatch on verify-tranche-proof rejected with HTTP 409
+    mismatch = client.post(
+        "/api/verify-tranche-proof",
+        headers={"Authorization": f"Bearer {ngo_token}"},
+        json={
+            "tenderId": 1,
+            "trancheIndex": 2,
+            "vendorName": "Wardha Drilling Co",
+            "invoiceNo": "INV-UNIQUE-SEC-777",
+            "invoicedAmountInr": 150000,
+            "expectedProofHash": "0x" + "f" * 64,
+        },
+    )
+    assert mismatch.status_code == 409
+
+    # 2. Valid NGO proof succeeds and anchors hash
+    valid_proof = client.post(
+        "/api/verify-tranche-proof",
+        headers={"Authorization": f"Bearer {ngo_token}"},
+        json={
+            "tenderId": 1,
+            "trancheIndex": 2,
+            "vendorName": "Wardha Drilling Co",
+            "invoiceNo": "INV-UNIQUE-SEC-778",
+            "invoicedAmountInr": 150000,
+        },
+    )
+    assert valid_proof.status_code == 200
+    proof_hash = valid_proof.json()["workProofHash"]
+
+    # 3. Duplicate invoice submission rejected with HTTP 409
+    dup_proof = client.post(
+        "/api/verify-tranche-proof",
+        headers={"Authorization": f"Bearer {ngo_token}"},
+        json={
+            "tenderId": 2,
+            "trancheIndex": 1,
+            "vendorName": "Another Vendor",
+            "invoiceNo": "INV-UNIQUE-SEC-778",
+            "invoicedAmountInr": 150000,
+        },
+    )
+    assert dup_proof.status_code == 409
+
+    # 4. Donor release without workProofHash rejected (HTTP 400)
+    no_hash_release = client.post(
+        "/api/dashboard/release-next-tranche",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={},
+    )
+    assert no_hash_release.status_code == 400
+
+    # 5. Donor release with unverified / mismatched proofHash rejected (HTTP 409)
+    bad_hash_release = client.post(
+        "/api/dashboard/release-next-tranche",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={"workProofHash": "0x" + "0" * 64},
+    )
+    assert bad_hash_release.status_code == 409
+
+    # 6. Donor release with verified proofHash succeeds (HTTP 200)
+    ok_release = client.post(
+        "/api/dashboard/release-next-tranche",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={
+            "workProofHash": proof_hash,
+            "invoiceNo": "INV-UNIQUE-SEC-778",
+            "tenderId": 1,
+            "expectedAmountInr": 150000,
+        },
+    )
+    assert ok_release.status_code == 200
+    assert ok_release.json()["status"] == "TRANCHE_RELEASED"
+
+    # 7. Reusing the same proofHash for another tranche release is blocked (HTTP 409)
+    replay_release = client.post(
+        "/api/dashboard/release-next-tranche",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={"workProofHash": proof_hash},
+    )
+    assert replay_release.status_code == 409

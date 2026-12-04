@@ -5,6 +5,7 @@ import { useLedger } from "@/context/ledger-context";
 import { useEscrowContract } from "@/lib/contracts/useEscrowContract";
 import { TENDER_VENDOR_ENTITIES } from "@/lib/contracts/escrowAbi";
 import { formatInr, ethToInr, inrToEth } from "@/lib/currency";
+import { verifierFetch } from "@/lib/api-sync";
 import {
   ScanLine,
   FileText,
@@ -194,9 +195,8 @@ export function OcrWorkVerificationPanel() {
     // Call backend API (with graceful local EVM fallback)
     let proofData: any = null;
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/verify-tranche-proof", {
+      const res = await verifierFetch<any>("/api/verify-tranche-proof", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           tenderId: targetTender.tenderId,
           trancheIndex: selectedTrancheIdx,
@@ -208,8 +208,8 @@ export function OcrWorkVerificationPanel() {
           isForged,
         }),
       });
-      if (res.ok) {
-        proofData = await res.json();
+      if (res.ok && res.data) {
+        proofData = res.data;
       }
     } catch (err) {
       console.warn("Backend verifier proof API fallback:", err);
@@ -362,7 +362,7 @@ export function OcrWorkVerificationPanel() {
         txHash: res.txHash,
         donorsAlerted: 0,
         timestamp: new Date().toLocaleTimeString(),
-        summary: `Clerical mistake resolved on-chain via resolveAndUnfreezeTranche. Corrected invoice (${formatInr(correctedAmountInr)}) within cap verified and released to winning vendor (${vendorInfo.name}) with immutable bytes32 proof hash anchored on Polygon Amoy.`,
+        summary: `Clerical mistake resolved via resolveAndUnfreezeTranche workflow. Corrected invoice (${formatInr(correctedAmountInr)}) within cap verified by FastAPI and released to winning vendor (${vendorInfo.name}) with SHA-256 / bytes32 proof hash formatted for PurposeBoundEscrow.sol.`,
       });
     } catch (err) {
       console.error("Failed to resolve and unfreeze tranche:", err);

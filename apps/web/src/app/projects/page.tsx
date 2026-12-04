@@ -1249,7 +1249,7 @@ export default function ProjectsPage() {
 
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-20">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
+      <div className="w-full px-4 sm:px-6 lg:px-8 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
         
         {/* Header Section */}
         <div className="flex flex-col gap-3">
@@ -1289,7 +1289,7 @@ export default function ProjectsPage() {
             <h1 className="font-heading font-black text-2xl sm:text-4xl md:text-6xl uppercase tracking-tighter text-black">
               PROJECTS &amp; FUNDING
             </h1>
-            <p className="font-mono text-xs sm:text-sm text-black/70 max-w-xl">
+            <p className="font-mono text-xs sm:text-sm text-black/70 max-w-3xl">
               {activeRole === "DONOR"
                 ? "Contribute directly through crypto, instant UPI, or bank wire. All capital is held in purpose-bound escrow and released only upon verified milestone evidence."
                 : "Manage escrow-linked collection campaigns, generate frictionless multi-rail payment links, and bind vendor tender contracts on Base Sepolia."}
@@ -1298,7 +1298,7 @@ export default function ProjectsPage() {
         </div>
 
         {/* ── Active Campaign Metrics Overview ───────────────────── */}
-        <div id="projects-overview" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div id="projects-overview" className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
           <div className="card-brutal p-5 rounded-xl border-2 border-black flex flex-col gap-1.5 bg-white">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] uppercase font-bold text-black/60">Total Budget Target</span>

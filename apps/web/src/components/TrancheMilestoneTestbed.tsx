@@ -5,6 +5,7 @@ import { useLedger } from "@/context/ledger-context";
 import { useEscrowContract } from "@/lib/contracts/useEscrowContract";
 import { OnChainTender, TENDER_VENDOR_ENTITIES } from "@/lib/contracts/escrowAbi";
 import { formatInr, ethToInr, inrToEth } from "@/lib/currency";
+import { verifierFetch } from "@/lib/api-sync";
 import {
   Sliders,
   CheckCircle2,
@@ -221,9 +222,8 @@ export default function TrancheMilestoneTestbed({
       // 1. Obtain canonical bytes32 forensic work proof hash via Verifier API
       let proofData: any = null;
       try {
-        const res = await fetch("http://127.0.0.1:8000/api/verify-tranche-proof", {
+        const res = await verifierFetch<any>("/api/verify-tranche-proof", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             tenderId: currentTender.tenderId,
             trancheIndex: milestone.id,
@@ -234,8 +234,8 @@ export default function TrancheMilestoneTestbed({
             isForged: false,
           }),
         });
-        if (res.ok) {
-          proofData = await res.json();
+        if (res.ok && res.data) {
+          proofData = res.data;
         }
       } catch (err) {
         console.warn("Verifier API proof fetch fallback:", err);

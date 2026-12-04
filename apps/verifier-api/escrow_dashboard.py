@@ -10,8 +10,14 @@ import os
 import json
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Form, UploadFile, File
+from fastapi import APIRouter, Form, UploadFile, File, Depends, HTTPException, Request
 from pydantic import BaseModel
+from security import (
+    AuthContext,
+    require_donor_role,
+    require_ngo_role,
+)
+from db import validate_proof_before_release, mark_proof_released
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -285,7 +291,8 @@ def get_volunteer_impact():
 def lock_donation(
     amount_eth: float = Form(50.0),
     purpose: str = Form("Water Infrastructure"),
-    ngo_address: str = Form("0x217e9C3182B0058b76D63E666C2c502b4e89991A")
+    ngo_address: str = Form("0x217e9C3182B0058b76D63E666C2c502b4e89991A"),
+    ctx: AuthContext = Depends(require_donor_role),
 ):
     CAMPAIGN_STATE["totalDepositedEth"] = amount_eth
     CAMPAIGN_STATE["totalReleasedEth"] = 0.0
@@ -339,14 +346,57 @@ def lock_donation(
     }
 
 @router.post("/release-next-tranche")
-def release_next_tranche():
+async def release_next_tranche(
+    request: Request,
+    ctx: AuthContext = Depends(require_donor_role),
+):
     if CAMPAIGN_STATE["isFrozen"]:
-        return {"error": "Escrow is FROZEN. Cannot release tranches."}
+        raise HTTPException(status_code=409, detail="Escrow is FROZEN. Cannot release tranches.")
 
-    # Find first non-released tranche
+    work_proof_hash: Optional[str] = None
+    invoice_no: Optional[str] = None
+    tender_id: Optional[int] = None
+    requested_tranche_id: Optional[int] = None
+    expected_amount_inr: Optional[float] = None
+
+    try:
+        if "application/json" in (request.headers.get("content-type") or ""):
+            body = await request.json()
+            if isinstance(body, dict):
+                work_proof_hash = body.get("workProofHash") or body.get("proofHash")
+                invoice_no = body.get("invoiceNo")
+                if body.get("tenderId") is not None:
+                    tender_id = int(body.get("tenderId"))
+                if body.get("trancheId") is not None:
+                    requested_tranche_id = int(body.get("trancheId"))
+                if body.get("expectedAmountInr") is not None:
+                    expected_amount_inr = float(body.get("expectedAmountInr"))
+    except Exception:
+        pass
+
+    # Enforce backend duplicate-invoice, hash-mismatch, and verified proof checks before release
+    validation = await validate_proof_before_release(
+        work_proof_hash=work_proof_hash,
+        invoice_no=invoice_no,
+        tender_id=tender_id,
+        expected_amount_inr=expected_amount_inr,
+    )
+    if not validation.get("valid"):
+        raise HTTPException(
+            status_code=int(validation.get("status_code", 400)),
+            detail=validation.get("reason", "Proof validation failed before tranche release."),
+        )
+
+    verified_proof = validation["proof"]
+
+    # Find requested tranche or first non-released tranche
     target_idx = None
     for idx, t in enumerate(TRANCHES):
-        if t["status"] != "RELEASED":
+        if requested_tranche_id is not None:
+            if t["trancheId"] == requested_tranche_id and t["status"] != "RELEASED":
+                target_idx = idx
+                break
+        elif t["status"] != "RELEASED":
             target_idx = idx
             break
 
@@ -357,13 +407,15 @@ def release_next_tranche():
     target["status"] = "RELEASED"
     target["releasedAt"] = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
     
-    nullifier = sha256_hex(f"GSTIN-27WATER9988Z|INV-TRANCHE-{target['trancheId']}|{time.time()}")
-    merkle_root = "0x856c30affcf0560c9a992bfbeb4f8691fd1cc00cc943390101fddcd734135370"
-    tx_hash = "0x" + hashlib.sha256(f"RELEASE_TRANCHE_{target['trancheId']}_{time.time()}".encode()).hexdigest()
+    nullifier = verified_proof.get("semanticNullifier") or sha256_hex(f"GSTIN-27WATER9988Z|INV-TRANCHE-{target['trancheId']}|{time.time()}")
+    merkle_root = verified_proof.get("merkleRoot") or "0x856c30affcf0560c9a992bfbeb4f8691fd1cc00cc943390101fddcd734135370"
+    tx_hash = "0x" + hashlib.sha256(f"RELEASE_TRANCHE_{target['trancheId']}_{work_proof_hash}_{time.time()}".encode()).hexdigest()
     
     target["verifiedNullifier"] = nullifier
     target["verifiedMerkleRoot"] = merkle_root
     target["txHash"] = tx_hash
+
+    await mark_proof_released(str(work_proof_hash), tx_hash, tranche_id=target["trancheId"])
 
     CAMPAIGN_STATE["totalReleasedEth"] += target["amountEth"]
     CAMPAIGN_STATE["lastTxHash"] = tx_hash
@@ -384,20 +436,24 @@ def release_next_tranche():
         "txHash": tx_hash,
         "badge": "TRANCHE DRIP",
         "color": "emerald",
-        "details": f"Smart contract released {target['amountEth']} ETH against verified nullifier {nullifier[:16]}…."
+        "details": f"Donor '{ctx.user_id or 'DONOR'}' authorized release of {target['amountEth']} ETH against verified proof {str(work_proof_hash)[:16]}…."
     }
     ACTIVITY_FEED.insert(0, new_act)
 
     return {
         "status": "TRANCHE_RELEASED",
         "releasedTranche": target,
+        "verifiedProof": verified_proof,
         "campaign": CAMPAIGN_STATE,
         "tranches": TRANCHES,
         "txHash": tx_hash
     }
 
 @router.post("/emergency-freeze")
-def emergency_freeze(reason: str = Form("Manual emergency freeze invoked by donor")):
+def emergency_freeze(
+    reason: str = Form("Manual emergency freeze invoked by donor"),
+    ctx: AuthContext = Depends(require_donor_role),
+):
     CAMPAIGN_STATE["isFrozen"] = True
     CAMPAIGN_STATE["freezeReason"] = reason
     CAMPAIGN_STATE["freezeTimestamp"] = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
@@ -428,7 +484,7 @@ def emergency_freeze(reason: str = Form("Manual emergency freeze invoked by dono
     }
 
 @router.post("/unfreeze")
-def unfreeze_escrow():
+def unfreeze_escrow(ctx: AuthContext = Depends(require_donor_role)):
     CAMPAIGN_STATE["isFrozen"] = False
     CAMPAIGN_STATE["freezeReason"] = ""
     CAMPAIGN_STATE["freezeTimestamp"] = None
@@ -481,7 +537,7 @@ class StatementUploadRequest(BaseModel):
     uploadedBy: Optional[str] = "FinOps Officer (Anand Verma, CA)"
 
 @router.post("/statement-upload")
-def upload_statement(req: StatementUploadRequest):
+def upload_statement(req: StatementUploadRequest, ctx: AuthContext = Depends(require_ngo_role)):
     """
     Uploads a refreshed bank statement or resets to an overdue state for testing.
     """
@@ -525,7 +581,8 @@ def upload_statement(req: StatementUploadRequest):
 async def upload_statement_file(
     file: UploadFile = File(...),
     reportingPeriod: Optional[str] = Form("Q4 2026 (Live Audit)"),
-    uploadedBy: Optional[str] = Form("FinOps Officer (Anand Verma, CA)")
+    uploadedBy: Optional[str] = Form("FinOps Officer (Anand Verma, CA)"),
+    ctx: AuthContext = Depends(require_ngo_role),
 ):
     """
     Accepts real file upload from user's laptop, calculates authentic SHA-256 hash, and updates audit ledger.

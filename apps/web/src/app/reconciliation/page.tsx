@@ -6,6 +6,7 @@ import { useLedger } from "@/context/ledger-context";
 import { useEscrowContract } from "@/lib/contracts/useEscrowContract";
 import { TENDER_VENDOR_ENTITIES } from "@/lib/contracts/escrowAbi";
 import { formatInr, ethToInr } from "@/lib/currency";
+import { verifierFetch } from "@/lib/api-sync";
 import { ForensicDocumentAuditor } from "@/components/ForensicDocumentAuditor";
 import {
   Scale,
@@ -242,12 +243,11 @@ export default function ReconciliationPage() {
 
   // Poll statement freshness
   useEffect(() => {
-    fetch("http://127.0.0.1:8000/api/dashboard/statement-freshness")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data) setStatementFreshness(data);
-      })
-      .catch(() => {});
+    verifierFetch<any>("/api/dashboard/statement-freshness").then((res) => {
+      if (res.ok && res.data) {
+        setStatementFreshness(res.data);
+      }
+    });
   }, []);
 
   const handleToggleFreeze = async () => {
@@ -268,7 +268,7 @@ export default function ReconciliationPage() {
 
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-20">
-      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
+      <div className="w-full px-4 sm:px-6 lg:px-8 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
         
         {/* Header Section */}
         <div className="flex flex-col gap-3">

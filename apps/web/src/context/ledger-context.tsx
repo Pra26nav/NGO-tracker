@@ -20,6 +20,15 @@ import {
   syncHashLedgerEntry,
   syncNotification,
   syncReadNotification,
+  verifierFetch,
+  subscribeApiSyncStatus,
+  getApiSyncSnapshot,
+  clearPersistenceWarning,
+  setApiAuthSession,
+  clearApiAuthSession,
+  anchorProofHashWithBackend,
+  releaseTrancheWithBackend,
+  ApiSyncSnapshot,
 } from "@/lib/api-sync";
 
 /* ────────────────────────────────────────────────────────────
@@ -598,9 +607,11 @@ export interface LedgerContextValue {
     email: string;
     userId: string;
     role: UserRole;
+    password?: string;
+    mode?: "LOGIN" | "SIGNUP";
     fullName?: string;
     organizationName?: string;
-  }) => void;
+  }) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   activeRole: UserRole;
   isNgoView: boolean;
@@ -776,6 +787,9 @@ export interface LedgerContextValue {
     dbName?: string;
     mode?: string;
   };
+  apiSyncStatus: ApiSyncSnapshot;
+  retryBackendSync: () => Promise<void>;
+  dismissPersistenceWarning: () => void;
 }
 
 export interface UserProfile {
@@ -1168,17 +1182,58 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const [activeRole, setActiveRoleState] = useState<UserRole>("DONOR");
 
   // Backend & MongoDB Atlas Connectivity State
+  const [apiSyncStatus, setApiSyncStatus] = useState<ApiSyncSnapshot>(() => getApiSyncSnapshot());
   const [backendHealth, setBackendHealth] = useState<{
     online: boolean;
     mongodbConnected: boolean;
     dbName?: string;
     mode?: string;
-  }>({ online: false, mongodbConnected: false });
+  }>({ online: false, mongodbConnected: false, mode: "checking" });
+
+  useEffect(() => {
+    const unsubscribe = subscribeApiSyncStatus((snapshot) => {
+      setApiSyncStatus(snapshot);
+      if (snapshot.backendOnline !== null) {
+        setBackendHealth({
+          online: snapshot.backendOnline,
+          mongodbConnected: snapshot.mongodbConnected,
+          dbName: snapshot.dbName || undefined,
+          mode: snapshot.mode,
+        });
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const retryBackendSync = useCallback(async () => {
+    clearPersistenceWarning();
+    const h = await checkBackendHealth();
+    setBackendHealth(h);
+    if (h.online) {
+      const entries = await fetchHashLedger();
+      if (entries && Array.isArray(entries) && entries.length > 0) {
+        setHashLedgerEntries((prev) => {
+          const existingIds = new Set(prev.map((e) => e.id));
+          const newEntries = entries.filter((e: any) => !existingIds.has(e.id));
+          if (newEntries.length === 0) return prev;
+          return [...newEntries, ...prev];
+        });
+      }
+    }
+  }, []);
+
+  const dismissPersistenceWarning = useCallback(() => {
+    clearPersistenceWarning();
+  }, []);
 
   useEffect(() => {
     checkBackendHealth().then((h) => {
       setBackendHealth(h);
     });
+    const poll = setInterval(() => {
+      checkBackendHealth().then((h) => setBackendHealth(h));
+    }, 30000);
+    return () => clearInterval(poll);
   }, []);
 
   useEffect(() => {
@@ -1192,6 +1247,10 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
             setIsAuthenticated(true);
             setActiveRoleState(parsed.role || "DONOR");
             setIsUserVerified(true);
+            setApiAuthSession({
+              userId: parsed.userId,
+              role: parsed.role || "DONOR",
+            });
             return;
           }
         }
@@ -1204,46 +1263,74 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(
-    (params: {
+    async (params: {
       email: string;
       userId: string;
       role: UserRole;
+      password?: string;
+      mode?: "LOGIN" | "SIGNUP";
       fullName?: string;
       organizationName?: string;
-    }) => {
+    }): Promise<{ success: boolean; error?: string }> => {
       const trimmedUserId = params.userId.trim() || `USR-${params.role}-${Date.now().toString().slice(-4)}`;
       const trimmedEmail = params.email.trim();
-      const newSession: UserSession = {
+      const computedFullName =
+        params.fullName || (params.role === "DONOR" ? "Verified Contributor" : "Implementing Agency Officer");
+      const computedOrgName =
+        params.organizationName ||
+        (params.role === "DONOR" ? "Individual Donors Consortium" : "Vidarbha Water Resilience Trust");
+
+      // Validate credentials & locked role against FastAPI backend when online
+      const apiRes = await syncLogin({
         userId: trimmedUserId,
         email: trimmedEmail,
         role: params.role,
-        fullName: params.fullName || (params.role === "DONOR" ? "Verified Contributor" : "Implementing Agency Officer"),
-        organizationName: params.organizationName || (params.role === "DONOR" ? "Individual Donors Consortium" : "Vidarbha Water Resilience Trust"),
+        password: params.password,
+        mode: params.mode,
+        fullName: computedFullName,
+        organizationName: computedOrgName,
+      });
+
+      if (apiRes.status === 401 || apiRes.status === 403 || apiRes.status === 409) {
+        const detail =
+          (typeof apiRes.data?.detail === "string" && apiRes.data.detail) ||
+          apiRes.error ||
+          "Authentication rejected by server.";
+        return { success: false, error: detail };
+      }
+
+      const resolvedRole: UserRole =
+        apiRes.ok && apiRes.data?.user?.role ? (apiRes.data.user.role as UserRole) : params.role;
+
+      const newSession: UserSession = {
+        userId: apiRes.ok && apiRes.data?.user?.userId ? apiRes.data.user.userId : trimmedUserId,
+        email: trimmedEmail,
+        role: resolvedRole,
+        fullName: computedFullName,
+        organizationName: computedOrgName,
         isAuthenticated: true,
         isVerified: true,
         loggedInAt: new Date().toISOString(),
       };
       setSession(newSession);
       setIsAuthenticated(true);
-      setActiveRoleState(params.role);
+      setActiveRoleState(resolvedRole);
       setIsUserVerified(true);
-
-      // Asynchronously sync login to verifier-api / MongoDB Atlas
-      syncLogin({
-        userId: trimmedUserId,
-        email: trimmedEmail,
-        role: params.role,
-        fullName: newSession.fullName,
-        organizationName: newSession.organizationName,
+      setApiAuthSession({
+        token: apiRes.ok ? apiRes.data?.token || null : null,
+        userId: newSession.userId,
+        role: resolvedRole,
       });
 
       if (typeof window !== "undefined") {
         try {
           localStorage.setItem("bhl_session", JSON.stringify(newSession));
-          localStorage.setItem("bhl_user_role", params.role);
+          localStorage.setItem("bhl_user_role", resolvedRole);
           localStorage.setItem("bhl_user_verified", "true");
         } catch {}
       }
+
+      return { success: true };
     },
     []
   );
@@ -1252,6 +1339,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     setSession(null);
     setIsAuthenticated(false);
     setIsUserVerified(false);
+    clearApiAuthSession();
     if (typeof window !== "undefined") {
       try {
         localStorage.removeItem("bhl_session");
@@ -1862,20 +1950,21 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     notes?: string;
   }): Promise<VolunteerServiceRecord> => {
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/donate/log-volunteer-service", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(record),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.record) {
-          setVolunteerServices((prev) => [data.record, ...prev]);
-          if (data.summary) {
-            setVolunteerImpact(data.summary);
-          }
-          return data.record;
+      const res = await verifierFetch<{ record?: VolunteerServiceRecord; summary?: VolunteerImpactSummary }>(
+        "/api/donate/log-volunteer-service",
+        {
+          method: "POST",
+          body: JSON.stringify(record),
+        },
+        { isWrite: true }
+      );
+      if (res.ok && res.data?.record) {
+        const data = res.data;
+        setVolunteerServices((prev) => [data.record!, ...prev]);
+        if (data.summary) {
+          setVolunteerImpact(data.summary);
         }
+        return data.record!;
       }
     } catch {
       // Local fallback
@@ -1917,9 +2006,11 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     async function fetchVolunteers() {
       try {
-        const res = await fetch("http://127.0.0.1:8000/api/donate/volunteer-services");
-        if (res.ok) {
-          const data = await res.json();
+        const res = await verifierFetch<{ records?: VolunteerServiceRecord[]; summary?: VolunteerImpactSummary }>(
+          "/api/donate/volunteer-services"
+        );
+        if (res.ok && res.data) {
+          const data = res.data;
           if (data.records && data.records.length > 0) {
             setVolunteerServices(data.records);
           }
@@ -2316,6 +2407,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         utrNumber: params.utrNumber || null,
       };
       setHashLedgerEntries((prev) => [hlDonationEntry, ...prev]);
+      syncHashLedgerEntry(hlDonationEntry);
       recordTrancheContribution(4, 2, Math.round(amountInr));
 
       setRecentTxs((prev) => [newTx, ...prev]);
@@ -2415,6 +2507,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         utrNumber: params.utrNumber || null,
       };
       setHashLedgerEntries((prev) => [hlTenderEntry, ...prev]);
+      syncHashLedgerEntry(hlTenderEntry);
       recordTrancheContribution(params.tenderId, 2, Math.round(amountInr));
 
       setRecentTxs((prev) => [newTx, ...prev]);
@@ -2473,6 +2566,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
               rail: "BANK_TRANSFER",
             };
             setHashLedgerEntries((prev) => [hlReleaseEntry, ...prev]);
+            syncHashLedgerEntry(hlReleaseEntry);
 
             return {
               ...t,
@@ -2540,6 +2634,17 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         rail: "BANK_TRANSFER",
       };
       setHashLedgerEntries((prev) => [hlAckEntry, ...prev]);
+      syncHashLedgerEntry(hlAckEntry);
+
+      // Validate release with backend (enforces DONOR role + verified proof/duplicate gate when proof is anchored)
+      if (updatedNotif?.proofHash) {
+        releaseTrancheWithBackend({
+          workProofHash: updatedNotif.proofHash,
+          tenderId,
+          trancheId,
+          expectedAmountInr: updatedNotif.claimedAmountInr,
+        });
+      }
 
       // Release tranche in ledger state
       releaseTranche(trancheId, releaseEth, vendorName);
@@ -2598,6 +2703,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         note: `[EMERGENCY FREEZE]: ${reason}`,
       };
       setHashLedgerEntries((prev) => [hlFreezeEntry, ...prev]);
+      syncHashLedgerEntry(hlFreezeEntry);
     },
     []
   );
@@ -2701,6 +2807,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           note: reason,
         };
         setHashLedgerEntries((prev) => [hlBlockEntry, ...prev]);
+        syncHashLedgerEntry(hlBlockEntry);
 
         return {
           success: false,
@@ -2752,6 +2859,18 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           },
         }));
       }
+
+      // Record proof hash in backend registry (enforces NGO role + duplicate check)
+      anchorProofHashWithBackend({
+        hash: normHash,
+        tenderId: params.tenderId,
+        trancheIndex: params.trancheId,
+        vendorName: params.vendorName,
+        invoiceNo: normBill || params.fileName,
+        invoicedAmountInr: params.claimedAmountInr,
+        verdict: "APPROVED",
+        isTampered: false,
+      });
 
       setTrancheProofs((prev) => [record, ...prev]);
 
@@ -2903,6 +3022,9 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     recordFundedProject,
     clearFundedProjects,
     backendHealth,
+    apiSyncStatus,
+    retryBackendSync,
+    dismissPersistenceWarning,
   };
 
   return (
