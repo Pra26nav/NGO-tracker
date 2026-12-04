@@ -19,7 +19,6 @@ import {
   CheckCircle2,
   Building2,
   HeartHandshake,
-  Lock,
   Mail,
   User,
   AlertCircle,
@@ -29,6 +28,8 @@ import {
   Check,
   X,
   Wand2,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 
 type AuthMode = "LOGIN" | "SIGNUP";
@@ -60,6 +61,11 @@ export default function AuthPage() {
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccessNote, setImportSuccessNote] = useState<string | null>(null);
   const [suggestedUserId, setSuggestedUserId] = useState<string>("USR-DONOR-4092");
+
+  // Password visibility & copy/paste protection state
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [confirmPasteBlockedNote, setConfirmPasteBlockedNote] = useState(false);
 
   useEffect(() => {
     setSuggestedUserId(generateRoleUserId(role));
@@ -246,6 +252,9 @@ export default function AuthPage() {
                 setActiveImportProvider(null);
                 setImportError(null);
                 setImportSuccessNote(null);
+                setShowPassword(false);
+                setShowConfirmPassword(false);
+                setConfirmPasteBlockedNote(false);
                 if (!userId && !email) {
                   setUserId(role === "DONOR" ? "USR-DONOR-8821" : "NGO-VIDARBHA-04");
                   setEmail(role === "DONOR" ? "donor@blackholeledger.org" : "ops@vidarbhawater.org");
@@ -268,6 +277,9 @@ export default function AuthPage() {
                 setErrorMessage(null);
                 setImportError(null);
                 setImportSuccessNote(null);
+                setShowPassword(false);
+                setShowConfirmPassword(false);
+                setConfirmPasteBlockedNote(false);
                 setSuggestedUserId(generateRoleUserId(role));
                 if (userId === "USR-DONOR-8821" || userId === "NGO-VIDARBHA-04") {
                   setUserId("");
@@ -472,14 +484,24 @@ export default function AuthPage() {
               </label>
               <div className="relative">
                 <input
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  onCopy={(e) => e.preventDefault()}
+                  onCut={(e) => e.preventDefault()}
                   placeholder=""
-                  className="input-brutal min-h-[44px] pr-8 font-mono"
+                  className="input-brutal min-h-[44px] pr-11 font-mono"
                 />
-                <Lock className="w-4 h-4 text-black/40 absolute right-3 top-3.5 pointer-events-none" />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  title={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-black/60 hover:text-black hover:bg-black/5 transition-colors cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
 
               {/* Live Password Strength Meter & Rules Checklist on Signup */}
@@ -542,14 +564,41 @@ export default function AuthPage() {
                 <label className="text-[11px] font-bold uppercase text-black/80">
                   CONFIRM PASSWORD:
                 </label>
-                <input
-                  type="password"
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder=""
-                  className="input-brutal min-h-[44px] font-mono"
-                />
+                <div className="relative">
+                  <input
+                    type={showConfirmPassword ? "text" : "password"}
+                    required
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      if (confirmPasteBlockedNote) setConfirmPasteBlockedNote(false);
+                    }}
+                    onPaste={(e) => {
+                      e.preventDefault();
+                      setConfirmPasteBlockedNote(true);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setConfirmPasteBlockedNote(true);
+                    }}
+                    placeholder=""
+                    className="input-brutal min-h-[44px] pr-11 font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((prev) => !prev)}
+                    aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                    title={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-black/60 hover:text-black hover:bg-black/5 transition-colors cursor-pointer"
+                  >
+                    {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {confirmPasteBlockedNote && (
+                  <p className="text-[10px] font-bold text-amber-900 bg-amber-100 border border-amber-600 rounded px-2 py-1">
+                    Paste disabled — please type your password again to confirm
+                  </p>
+                )}
               </div>
             )}
 
