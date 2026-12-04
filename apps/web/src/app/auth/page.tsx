@@ -97,20 +97,18 @@ export default function AuthPage() {
       return;
     }
 
-    setUserId(res.userId);
+    const resolvedUserId = userId.trim() ? userId.trim() : res.userId;
+    if (!userId.trim()) {
+      setUserId(resolvedUserId);
+    }
     setEmail(res.email);
     if (res.fullName) setFullName(res.fullName);
 
-    const providerTitle =
-      activeImportProvider === "google"
-        ? "Google"
-        : activeImportProvider === "microsoft"
-        ? "Microsoft"
-        : activeImportProvider === "github"
-        ? "GitHub"
-        : "LinkedIn";
+    const providerTitle = activeImportProvider === "google" ? "Google" : "Microsoft";
 
-    setImportSuccessNote(`Imported verified ${providerTitle} profile (${res.email}) → ID ${res.userId}. Set a strong password to register.`);
+    setImportSuccessNote(
+      `Imported verified ${providerTitle} profile (${res.email}) → ID ${resolvedUserId}. Set a strong password to register.`
+    );
     setActiveImportProvider(null);
     setImportHandleInput("");
     setImportEmailInput("");
@@ -291,131 +289,10 @@ export default function AuthPage() {
             </button>
           </div>
 
-          {/* Import / Autofill from Popular Apps (Sign Up) */}
-          {mode === "SIGNUP" && (
-            <div className="p-3 rounded-xl border-2 border-black bg-neutral-50 flex flex-col gap-2.5 font-mono text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-black uppercase text-black/80">
-                  IMPORT / AUTOFILL FROM:
-                </span>
-                <span className="text-[9px] text-black/50 uppercase">Quick Profile Fill</span>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                {(
-                  [
-                    { id: "google", label: "Google" },
-                    { id: "microsoft", label: "Microsoft" },
-                    { id: "github", label: "GitHub" },
-                    { id: "linkedin", label: "LinkedIn" },
-                  ] as const
-                ).map((provider) => {
-                  const isOpen = activeImportProvider === provider.id;
-                  return (
-                    <button
-                      key={provider.id}
-                      type="button"
-                      onClick={() => {
-                        setImportError(null);
-                        setImportHandleInput("");
-                        setImportEmailInput("");
-                        setActiveImportProvider(isOpen ? null : provider.id);
-                      }}
-                      className={`min-h-[38px] px-2 py-1.5 rounded-lg border-2 font-heading font-black text-[11px] uppercase flex items-center justify-center gap-1 transition-all cursor-pointer ${
-                        isOpen
-                          ? "bg-black text-white border-black shadow-brutal-2xs"
-                          : "bg-white text-black border-black hover:bg-primary/40 shadow-brutal-2xs"
-                      }`}
-                    >
-                      <span>{provider.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {activeImportProvider && (
-                <div className="p-2.5 rounded-lg border-2 border-black bg-white flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase text-black">
-                      Import via{" "}
-                      {activeImportProvider === "google"
-                        ? "Google (@gmail.com)"
-                        : activeImportProvider === "microsoft"
-                        ? "Microsoft (@outlook.com)"
-                        : activeImportProvider === "github"
-                        ? "GitHub Handle / URL"
-                        : "LinkedIn Handle / URL"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveImportProvider(null);
-                        setImportError(null);
-                      }}
-                      className="text-[10px] font-bold text-black/60 hover:text-black uppercase cursor-pointer"
-                    >
-                      Close
-                    </button>
-                  </div>
-
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] font-bold uppercase text-black/70">
-                      {activeImportProvider === "google" || activeImportProvider === "microsoft"
-                        ? "ACCOUNT EMAIL OR USERNAME:"
-                        : "HANDLE OR PROFILE URL:"}
-                    </label>
-                    <input
-                      type="text"
-                      value={importHandleInput}
-                      onChange={(e) => setImportHandleInput(e.target.value)}
-                      placeholder=""
-                      className="input-brutal min-h-[40px] text-xs font-semibold"
-                    />
-                  </div>
-
-                  {(activeImportProvider === "github" || activeImportProvider === "linkedin") && (
-                    <div className="flex flex-col gap-1">
-                      <label className="text-[10px] font-bold uppercase text-black/70">
-                        VERIFIED EMAIL ADDRESS:
-                      </label>
-                      <input
-                        type="email"
-                        value={importEmailInput}
-                        onChange={(e) => setImportEmailInput(e.target.value)}
-                        placeholder=""
-                        className="input-brutal min-h-[40px] text-xs font-semibold"
-                      />
-                    </div>
-                  )}
-
-                  {importError && (
-                    <div className="p-2 rounded border border-red-600 bg-red-50 text-red-950 text-[10px] font-bold">
-                      {importError}
-                    </div>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={handleApplyProviderImport}
-                    className="btn-brutal min-h-[38px] w-full px-3 py-1.5 rounded-lg border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-[11px] uppercase cursor-pointer"
-                  >
-                    Autofill Sign Up Fields
-                  </button>
-                </div>
-              )}
-
-              {importSuccessNote && !activeImportProvider && (
-                <div className="p-2 rounded-lg border border-emerald-600 bg-emerald-50 text-emerald-950 text-[10px] font-bold">
-                  {importSuccessNote}
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Form */}
           <form onSubmit={handleSubmit} className="flex flex-col gap-3.5 font-mono text-xs">
             
-            {/* Required Input 1: User ID */}
+            {/* Required Input 1: User ID / Username (First at top) */}
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <label className="text-[11px] font-bold uppercase text-black/80">
@@ -428,7 +305,7 @@ export default function AuthPage() {
                     className="px-2 py-0.5 rounded border border-black bg-primary/50 hover:bg-primary text-[10px] font-black uppercase flex items-center gap-1 text-black cursor-pointer"
                   >
                     <Wand2 className="w-3 h-3" />
-                    <span>Generate / Use ID</span>
+                    <span>GENERATE / USE ID</span>
                   </button>
                 ) : (
                   <span className="text-[10px] text-black/50 font-normal">Required</span>
@@ -440,7 +317,7 @@ export default function AuthPage() {
                   required
                   value={userId}
                   onChange={(e) => setUserId(e.target.value)}
-                  placeholder=""
+                  placeholder="Enter username"
                   className="input-brutal min-h-[44px] pr-8 font-black"
                 />
                 <User className="w-4 h-4 text-black/40 absolute right-3 top-3.5 pointer-events-none" />
@@ -460,6 +337,104 @@ export default function AuthPage() {
                 </div>
               )}
             </div>
+
+            {/* Import / Autofill from Google & Microsoft (Directly below Username on Sign Up) */}
+            {mode === "SIGNUP" && (
+              <div className="p-3 rounded-xl border-2 border-black bg-neutral-50 flex flex-col gap-2.5 font-mono text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-black uppercase text-black/80">
+                    IMPORT / AUTOFILL FROM:
+                  </span>
+                  <span className="text-[9px] text-black/50 uppercase">Quick Profile Fill</span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  {(
+                    [
+                      { id: "google", label: "GOOGLE" },
+                      { id: "microsoft", label: "MICROSOFT" },
+                    ] as const
+                  ).map((provider) => {
+                    const isOpen = activeImportProvider === provider.id;
+                    return (
+                      <button
+                        key={provider.id}
+                        type="button"
+                        onClick={() => {
+                          setImportError(null);
+                          setImportHandleInput("");
+                          setImportEmailInput("");
+                          setActiveImportProvider(isOpen ? null : provider.id);
+                        }}
+                        className={`min-h-[40px] px-3 py-2 rounded-lg border-2 font-heading font-black text-xs uppercase flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                          isOpen
+                            ? "bg-black text-white border-black shadow-brutal-2xs"
+                            : "bg-white text-black border-black hover:bg-primary/40 shadow-brutal-2xs"
+                        }`}
+                      >
+                        <span>{provider.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeImportProvider && (
+                  <div className="p-2.5 rounded-lg border-2 border-black bg-white flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-black uppercase text-black">
+                        Import via{" "}
+                        {activeImportProvider === "google"
+                          ? "Google (@gmail.com)"
+                          : "Microsoft (@outlook.com)"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveImportProvider(null);
+                          setImportError(null);
+                        }}
+                        className="text-[10px] font-bold text-black/60 hover:text-black uppercase cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[10px] font-bold uppercase text-black/70">
+                        ACCOUNT EMAIL OR USERNAME:
+                      </label>
+                      <input
+                        type="text"
+                        value={importHandleInput}
+                        onChange={(e) => setImportHandleInput(e.target.value)}
+                        placeholder=""
+                        className="input-brutal min-h-[40px] text-xs font-semibold"
+                      />
+                    </div>
+
+                    {importError && (
+                      <div className="p-2 rounded border border-red-600 bg-red-50 text-red-950 text-[10px] font-bold">
+                        {importError}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleApplyProviderImport}
+                      className="btn-brutal min-h-[38px] w-full px-3 py-1.5 rounded-lg border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-[11px] uppercase cursor-pointer"
+                    >
+                      Autofill Sign Up Fields
+                    </button>
+                  </div>
+                )}
+
+                {importSuccessNote && !activeImportProvider && (
+                  <div className="p-2 rounded-lg border border-emerald-600 bg-emerald-50 text-emerald-950 text-[10px] font-bold">
+                    {importSuccessNote}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Required Input 2: Email Address */}
             <div className="flex flex-col gap-1">
