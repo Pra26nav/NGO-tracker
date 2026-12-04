@@ -48,31 +48,31 @@ export default function HomePage() {
 
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-20">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-8 flex flex-col gap-8">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
         
         {/* ── Hero Section with Active Session Summary ────────────── */}
-        <div className="card-brutal p-6 sm:p-8 rounded-2xl border-2 border-black bg-white shadow-brutal flex flex-col gap-6">
+        <div className="card-brutal p-4 sm:p-8 rounded-2xl border-2 border-black bg-white shadow-brutal flex flex-col gap-5 sm:gap-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b-2 border-black">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 bg-primary border-2 border-black rounded-xl flex items-center justify-center shadow-brutal-sm shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-primary border-2 border-black rounded-xl flex items-center justify-center shadow-brutal-sm shrink-0">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
                   <circle cx="12" cy="12" r="8" stroke="#000000" strokeWidth="2.5" />
                   <circle cx="12" cy="12" r="3" fill="#000000" />
                   <path d="M12 2V6M12 18V22M2 12H6M18 12H22" stroke="#000000" strokeWidth="2" strokeLinecap="round" />
                 </svg>
               </div>
-              <div>
-                <span className="bg-charcoal text-primary text-[10px] font-mono font-black px-2 py-0.5 rounded border border-black uppercase tracking-wider">
+              <div className="min-w-0">
+                <span className="inline-block bg-charcoal text-primary text-[9px] sm:text-[10px] font-mono font-black px-2 py-0.5 rounded border border-black uppercase tracking-wider">
                   PURPOSE-BOUND PHILANTHROPIC ESCROW
                 </span>
-                <h1 className="font-heading font-black text-2xl sm:text-3xl md:text-4xl uppercase tracking-tight text-black mt-0.5">
+                <h1 className="font-heading font-black text-xl sm:text-3xl md:text-4xl uppercase tracking-tight text-black mt-0.5 break-words">
                   THE BLACK HOLE LEDGER
                 </h1>
               </div>
             </div>
 
             {/* User Session Identity Card */}
-            <div className="flex items-center gap-3 bg-neutral-100 border-2 border-black p-3 rounded-xl shadow-brutal-xs font-mono text-xs">
+            <div className="flex items-center gap-3 bg-neutral-100 border-2 border-black p-3 rounded-xl shadow-brutal-xs font-mono text-xs w-full md:w-auto">
               <div className="w-9 h-9 rounded-lg border-2 border-black bg-white flex items-center justify-center shrink-0">
                 {role === "DONOR" ? (
                   <HeartHandshake className="w-5 h-5 text-emerald-700" />
@@ -80,12 +80,12 @@ export default function HomePage() {
                   <Building2 className="w-5 h-5 text-amber-700" />
                 )}
               </div>
-              <div className="flex flex-col text-left leading-tight">
-                <div className="flex items-center gap-1.5">
+              <div className="flex flex-col text-left leading-tight min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <span className="font-bold text-black/60 uppercase text-[10px]">ACTIVE ACCOUNT:</span>
-                  <span className="font-black text-black">{userId}</span>
+                  <span className="font-black text-black truncate">{userId}</span>
                 </div>
-                <div className="flex items-center gap-1.5 pt-0.5">
+                <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
                   <span
                     className={`px-1.5 py-0.2 rounded border border-black font-black text-[9px] uppercase ${
                       role === "DONOR" ? "bg-emerald-200 text-emerald-950" : "bg-primary text-black"
@@ -111,7 +111,7 @@ export default function HomePage() {
 
             <Link
               href="/projects"
-              className="btn-brutal px-5 py-3 rounded-xl border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-sm uppercase shadow-brutal flex items-center gap-2 hover:translate-x-[1px] hover:translate-y-[1px] transition-all whitespace-nowrap shrink-0"
+              className="btn-brutal w-full md:w-auto justify-center min-h-[44px] px-5 py-3 rounded-xl border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-sm uppercase shadow-brutal flex items-center gap-2 hover:translate-x-[1px] hover:translate-y-[1px] transition-all whitespace-nowrap shrink-0"
             >
               <span>Explore Active Tenders</span>
               <ArrowRight className="w-4 h-4" />
@@ -234,7 +234,7 @@ export default function HomePage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-mono">
             {/* Card 1: Purpose-Bound Escrow Vault */}
-            <div className="card-brutal p-6 rounded-xl border-2 border-black bg-white shadow-brutal flex flex-col gap-3">
+            <div className="card-brutal p-4 sm:p-6 rounded-xl border-2 border-black bg-white shadow-brutal flex flex-col gap-3">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 bg-primary rounded-lg border-2 border-black shrink-0">
                   <Lock className="w-5 h-5 text-black" />
@@ -251,14 +251,14 @@ export default function HomePage() {
                 Neither the NGO nor the vendors can withdraw funds prematurely. Capital remains earmarked strictly to specific
                 infrastructure line items with a hard cap of <strong>₹1,34,64,000</strong>.
               </p>
-              <div className="p-2.5 rounded-lg border border-black/20 bg-neutral-50 text-[11px] font-bold text-black/70 flex items-center justify-between">
+              <div className="p-2.5 rounded-lg border border-black/20 bg-neutral-50 text-[11px] font-bold text-black/70 flex flex-wrap items-center justify-between gap-1">
                 <span>Vault Enforcement:</span>
                 <span className="text-black font-black uppercase">Zero NGO Liquidity Leakage</span>
               </div>
             </div>
 
             {/* Card 2: Tranche Milestone Weighting (20/30/30/20) */}
-            <div className="card-brutal p-6 rounded-xl border-2 border-black bg-white shadow-brutal flex flex-col gap-3">
+            <div className="card-brutal p-4 sm:p-6 rounded-xl border-2 border-black bg-white shadow-brutal flex flex-col gap-3">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 bg-sage rounded-lg border-2 border-black shrink-0">
                   <Layers className="w-5 h-5 text-black" />
@@ -275,14 +275,14 @@ export default function HomePage() {
                 Tranche 2 Heavy Materials &amp; Drilling (30% · ₹40,39,200), Tranche 3 Solar Storage (30% · ₹40,39,200), and
                 Tranche 4 Commissioning (20% · ₹26,92,800). Each tranche unlocks only upon satisfactory proof verification.
               </p>
-              <div className="p-2.5 rounded-lg border border-black/20 bg-neutral-50 text-[11px] font-bold text-black/70 flex items-center justify-between">
+              <div className="p-2.5 rounded-lg border border-black/20 bg-neutral-50 text-[11px] font-bold text-black/70 flex flex-wrap items-center justify-between gap-1">
                 <span>Tranche Formula:</span>
                 <span className="text-black font-black uppercase">₹26.9L + ₹40.4L + ₹40.4L + ₹26.9L</span>
               </div>
             </div>
 
             {/* Card 3: SHA-256 Anti-Malpractice & Duplicate Bill Gate */}
-            <div className="card-brutal p-6 rounded-xl border-2 border-black bg-white shadow-brutal flex flex-col gap-3">
+            <div className="card-brutal p-4 sm:p-6 rounded-xl border-2 border-black bg-white shadow-brutal flex flex-col gap-3">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 bg-red-100 rounded-lg border-2 border-black shrink-0">
                   <FileCheck2 className="w-5 h-5 text-red-700" />
@@ -299,14 +299,14 @@ export default function HomePage() {
                 hash nullifier for every file. If an implementing agency or contractor attempts to submit an invoice or
                 photo already utilized in another ward or tender, the gate intercepts and freezes the tranche instantly.
               </p>
-              <div className="p-2.5 rounded-lg border border-black/20 bg-neutral-50 text-[11px] font-bold text-black/70 flex items-center justify-between">
+              <div className="p-2.5 rounded-lg border border-black/20 bg-neutral-50 text-[11px] font-bold text-black/70 flex flex-wrap items-center justify-between gap-1">
                 <span>Collision Protection:</span>
                 <span className="text-black font-black uppercase">Cryptographic Nullifier Intercept</span>
               </div>
             </div>
 
             {/* Card 4: Tranche-Scoped Donor Release Acknowledgment */}
-            <div className="card-brutal p-6 rounded-xl border-2 border-black bg-white shadow-brutal flex flex-col gap-3">
+            <div className="card-brutal p-4 sm:p-6 rounded-xl border-2 border-black bg-white shadow-brutal flex flex-col gap-3">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 bg-emerald-100 rounded-lg border-2 border-black shrink-0">
                   <ShieldCheck className="w-5 h-5 text-emerald-800" />
@@ -323,7 +323,7 @@ export default function HomePage() {
                 capital directly to that specific tranche receive an interactive notification to review geotagged field photos
                 and authorize payout to the vendor's verified bank account.
               </p>
-              <div className="p-2.5 rounded-lg border border-black/20 bg-neutral-50 text-[11px] font-bold text-black/70 flex items-center justify-between">
+              <div className="p-2.5 rounded-lg border border-black/20 bg-neutral-50 text-[11px] font-bold text-black/70 flex flex-wrap items-center justify-between gap-1">
                 <span>Signoff Quorum:</span>
                 <span className="text-black font-black uppercase">Verified Contributor Consent</span>
               </div>

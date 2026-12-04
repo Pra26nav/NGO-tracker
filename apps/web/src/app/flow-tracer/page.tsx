@@ -803,14 +803,14 @@ function FlowTracerInner() {
 
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-16">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-8 flex flex-col gap-6">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 flex flex-col gap-5 sm:gap-6">
         
         {/* Header Section */}
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <div className="inline-flex items-center gap-2 bg-white border-2 border-black px-3.5 py-1.5 rounded-lg shadow-brutal-sm w-fit">
-              <span className={`w-2.5 h-2.5 rounded-full border border-black ${ledger.activeRole === "DONOR" ? "bg-emerald-500" : "bg-primary animate-pulse"}`} />
-              <span className="font-heading font-black text-xs uppercase tracking-tight">
+            <div className="inline-flex items-center gap-2 bg-white border-2 border-black px-3 py-1.5 rounded-lg shadow-brutal-sm w-fit max-w-full">
+              <span className={`w-2.5 h-2.5 rounded-full border border-black shrink-0 ${ledger.activeRole === "DONOR" ? "bg-emerald-500" : "bg-primary animate-pulse"}`} />
+              <span className="font-heading font-black text-[10px] sm:text-xs uppercase tracking-tight truncate">
                 {ledger.activeRole === "DONOR"
                   ? "PUBLIC DONOR AUDIT // LIVE ESCROW EXPLORER & 5-STAGE FOLLOW-THE-MONEY DAG"
                   : "NGO OPERATIONS // ESCROW SETTLEMENT RECONCILIATION & FORENSIC AUDITING"}
@@ -837,7 +837,7 @@ function FlowTracerInner() {
           </div>
 
           <div className="flex flex-wrap items-baseline justify-between gap-4">
-            <h1 className="font-heading font-black text-4xl sm:text-5xl md:text-6xl uppercase tracking-tighter text-black">
+            <h1 className="font-heading font-black text-2xl sm:text-4xl md:text-6xl uppercase tracking-tighter text-black">
               LIVE FUND FLOW
             </h1>
             <p className="font-mono text-xs sm:text-sm text-black/70 max-w-xl">
@@ -1649,7 +1649,7 @@ function FlowTracerInner() {
             </div>
 
             {/* Checkpoint Meta */}
-            <div className="grid grid-cols-2 gap-3 font-mono text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
               <div className="bg-primary/10 border-2 border-black p-3 rounded-xl shadow-brutal-xs">
                 <span className="text-[10px] text-black/50 font-bold uppercase">Authorized Tranche Cap:</span>
                 <div className="font-heading font-black text-lg text-black mt-0.5">
@@ -1677,9 +1677,9 @@ function FlowTracerInner() {
                 <span className="text-black/60 font-bold">Settlement Block:</span>
                 <span className="font-bold text-black">Block #{selectedCheckpoint.blockNumber}</span>
               </div>
-              <div className="flex justify-between items-center pt-1 border-t border-black/10">
-                <span className="text-black/60 font-bold">Immutable Root:</span>
-                <span className="font-bold text-black truncate max-w-[240px]">{selectedCheckpoint.hash}</span>
+              <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 pt-1 border-t border-black/10">
+                <span className="text-black/60 font-bold shrink-0">Immutable Root:</span>
+                <span className="font-bold text-black break-all sm:truncate sm:max-w-[240px]">{selectedCheckpoint.hash}</span>
               </div>
             </div>
 

@@ -1,9 +1,14 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { GlobalNavbar } from "@/components/GlobalNavbar";
 import { LedgerProvider } from "@/context/ledger-context";
 import { Web3Provider } from "@/context/web3-provider";
 import { LiveSyncBanner } from "@/components/LiveSyncBanner";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+};
 
 export const metadata: Metadata = {
   title: "The Black Hole Ledger | Verifiable Philanthropic Escrow & Autonomous Forensic Compliance",
@@ -29,12 +34,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           rel="stylesheet"
         />
       </head>
-      <body className="antialiased min-h-screen flex flex-col bg-dot-pattern text-black selection:bg-charcoal selection:text-primary">
+      <body className="antialiased min-h-screen flex flex-col bg-dot-pattern text-black selection:bg-charcoal selection:text-primary overflow-x-hidden">
         <Web3Provider>
           <LedgerProvider>
             <GlobalNavbar>
               <LiveSyncBanner />
-              <main className="flex-1 w-full">{children}</main>
+              <main className="flex-1 w-full min-w-0">{children}</main>
             </GlobalNavbar>
           </LedgerProvider>
         </Web3Provider>

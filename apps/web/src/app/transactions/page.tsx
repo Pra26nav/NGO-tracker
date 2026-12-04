@@ -130,19 +130,19 @@ export default function TransactionHistoryPage() {
   return (
     <div className="min-h-screen bg-[#FDFBF7] text-black font-sans pb-16">
       {/* ── Sub-header / Breadcrumb Bar ────────────────────────── */}
-      <div className="bg-white border-b-2 border-black sticky top-[57px] z-20 px-4 sm:px-6 py-2.5">
-        <div className="max-w-[1400px] mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 font-mono text-xs font-bold text-black/70">
-            <Link href="/" className="hover:text-black transition-colors">
+      <div className="bg-white border-b-2 border-black sticky top-[57px] z-20 px-3 sm:px-6 py-2.5">
+        <div className="max-w-[1400px] mx-auto flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 font-mono text-[11px] sm:text-xs font-bold text-black/70 min-w-0">
+            <Link href="/" className="hover:text-black transition-colors shrink-0">
               HOME
             </Link>
             <span>/</span>
-            <span className="text-black uppercase">TRANSACTION HISTORY &amp; LIVE HASHING</span>
+            <span className="text-black uppercase truncate">TRANSACTION HISTORY &amp; LIVE HASHING</span>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 px-2.5 py-1 rounded-md border-2 border-black bg-emerald-100 font-mono text-[11px] font-black shadow-brutal-2xs">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse border border-black" />
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+            <div className="flex items-center gap-1.5 sm:gap-2 px-2.5 py-1 rounded-md border-2 border-black bg-emerald-100 font-mono text-[10px] sm:text-[11px] font-black shadow-brutal-2xs">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse border border-black shrink-0" />
               <span>LIVE HASHING STREAM ({hashLedgerEntries.length} LOGS)</span>
             </div>
             <Link
@@ -156,16 +156,16 @@ export default function TransactionHistoryPage() {
         </div>
       </div>
 
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 pt-6 flex flex-col gap-6">
+      <div className="max-w-[1400px] mx-auto px-3 sm:px-6 pt-5 sm:pt-6 flex flex-col gap-5 sm:gap-6">
         {/* ── Hero Banner ────────────────────────────────────────── */}
-        <div className="bg-white border-2 border-black rounded-xl p-5 sm:p-6 shadow-brutal">
+        <div className="bg-white border-2 border-black rounded-xl p-4 sm:p-6 shadow-brutal">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 mb-1.5">
-                <div className="p-1.5 bg-primary rounded border border-black">
+                <div className="p-1.5 bg-primary rounded border border-black shrink-0">
                   <ReceiptText className="w-5 h-5 text-black" />
                 </div>
-                <h1 className="font-heading font-black text-xl sm:text-2xl uppercase tracking-tight text-black">
+                <h1 className="font-heading font-black text-lg sm:text-2xl uppercase tracking-tight text-black">
                   LIVE TRANSACTION-HASHING LEDGER
                 </h1>
               </div>
@@ -175,7 +175,7 @@ export default function TransactionHistoryPage() {
             </div>
 
             {/* Quick Metrics */}
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-3 shrink-0 w-full md:w-auto">
               <div className="px-3 py-2 rounded-lg border-2 border-black bg-amber-50 shadow-brutal-xs flex flex-col text-left">
                 <span className="text-[10px] font-mono font-bold text-black/60 uppercase">
                   RECORDED TRANSACTIONS
@@ -231,7 +231,7 @@ export default function TransactionHistoryPage() {
               <select
                 value={selectedPurpose}
                 onChange={(e) => setSelectedPurpose(e.target.value)}
-                className="w-full bg-[#FAFAFA] border-2 border-black rounded-lg px-3 py-2 font-mono text-xs font-bold text-black focus:outline-none focus:bg-white shadow-brutal-2xs cursor-pointer truncate"
+                className="w-full min-h-[44px] bg-[#FAFAFA] border-2 border-black rounded-lg px-3 py-2 font-mono text-xs font-bold text-black focus:outline-none focus:bg-white shadow-brutal-2xs cursor-pointer truncate"
               >
                 <option value="ALL">ALL PURPOSES ({purposes.length})</option>
                 {purposes.map((p) => (
@@ -251,7 +251,7 @@ export default function TransactionHistoryPage() {
               <select
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
-                className="w-full bg-[#FAFAFA] border-2 border-black rounded-lg px-3 py-2 font-mono text-xs font-bold text-black focus:outline-none focus:bg-white shadow-brutal-2xs cursor-pointer truncate"
+                className="w-full min-h-[44px] bg-[#FAFAFA] border-2 border-black rounded-lg px-3 py-2 font-mono text-xs font-bold text-black focus:outline-none focus:bg-white shadow-brutal-2xs cursor-pointer truncate"
               >
                 <option value="ALL">ALL DATES ({dates.length})</option>
                 {dates.map((d) => (
@@ -271,7 +271,7 @@ export default function TransactionHistoryPage() {
               <select
                 value={selectedNgo}
                 onChange={(e) => setSelectedNgo(e.target.value)}
-                className="w-full bg-[#FAFAFA] border-2 border-black rounded-lg px-3 py-2 font-mono text-xs font-bold text-black focus:outline-none focus:bg-white shadow-brutal-2xs cursor-pointer truncate"
+                className="w-full min-h-[44px] bg-[#FAFAFA] border-2 border-black rounded-lg px-3 py-2 font-mono text-xs font-bold text-black focus:outline-none focus:bg-white shadow-brutal-2xs cursor-pointer truncate"
               >
                 <option value="ALL">ALL DONATED NGOS ({ngos.length})</option>
                 {ngos.map((n) => (
@@ -294,7 +294,7 @@ export default function TransactionHistoryPage() {
                   placeholder="e.g. 0x..., UTR-..., Drilling"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full bg-[#FAFAFA] border-2 border-black rounded-lg px-3 py-2 pr-8 font-mono text-xs font-medium text-black placeholder:text-black/40 focus:outline-none focus:bg-white shadow-brutal-2xs"
+                  className="w-full min-h-[44px] bg-[#FAFAFA] border-2 border-black rounded-lg px-3 py-2 pr-8 font-mono text-xs font-medium text-black placeholder:text-black/40 focus:outline-none focus:bg-white shadow-brutal-2xs"
                 />
                 {searchQuery && (
                   <button
@@ -323,14 +323,14 @@ export default function TransactionHistoryPage() {
 
             {/* Direct Transaction Selector Dropdown */}
             {filteredEntries.length > 0 && (
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-mono text-neutral-400 hidden md:inline">
+              <div className="flex items-center gap-2 w-full md:w-auto min-w-0">
+                <span className="text-[10px] font-mono text-neutral-400 hidden md:inline shrink-0">
                   SELECT MATCHING TRANSACTION:
                 </span>
                 <select
                   value={activeTx?.id || ""}
                   onChange={(e) => setSelectedTxId(e.target.value)}
-                  className="bg-neutral-800 text-white border border-neutral-600 rounded px-2.5 py-1 font-mono text-[11px] font-bold focus:outline-none cursor-pointer max-w-[280px] sm:max-w-[360px] truncate"
+                  className="w-full md:w-auto md:max-w-[360px] min-h-[38px] bg-neutral-800 text-white border border-neutral-600 rounded px-2.5 py-1 font-mono text-[11px] font-bold focus:outline-none cursor-pointer truncate"
                 >
                   {filteredEntries.map((e) => (
                     <option key={e.id} value={e.id}>
@@ -343,9 +343,9 @@ export default function TransactionHistoryPage() {
           </div>
 
           {activeTx ? (
-            <div className="p-5 sm:p-6 flex flex-col gap-5">
+            <div className="p-4 sm:p-6 flex flex-col gap-5">
               {/* Main Cryptographic Hash Code Box */}
-              <div className="bg-neutral-50 border-2 border-black rounded-lg p-4 sm:p-5 flex flex-col gap-3 shadow-brutal-xs">
+              <div className="bg-neutral-50 border-2 border-black rounded-lg p-3.5 sm:p-5 flex flex-col gap-3 shadow-brutal-xs">
                 <div className="flex items-center justify-between flex-wrap gap-2">
                   <div className="flex items-center gap-2">
                     <Hash className="w-4 h-4 text-emerald-700" />
@@ -495,7 +495,7 @@ export default function TransactionHistoryPage() {
         </div>
 
         {/* ── Filtered Transactions Table / List ───────────────────── */}
-        <div className="bg-white border-2 border-black rounded-xl p-5 sm:p-6 shadow-brutal flex flex-col gap-4">
+        <div className="bg-white border-2 border-black rounded-xl p-4 sm:p-6 shadow-brutal flex flex-col gap-4">
           <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b-2 border-black">
             <div className="flex items-center gap-2">
               <ReceiptText className="w-4 h-4 text-black" />

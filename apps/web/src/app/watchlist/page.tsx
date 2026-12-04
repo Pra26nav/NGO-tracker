@@ -20,14 +20,14 @@ export default function WatchlistPage() {
 
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-20">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-8 flex flex-col gap-8">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
         
         {/* Header Section */}
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <div className="inline-flex items-center gap-2 bg-charcoal text-white border-2 border-black px-3.5 py-1.5 rounded-lg shadow-brutal-sm font-mono text-xs font-bold uppercase">
-              <Bookmark className="w-4 h-4 text-emerald-400" />
-              <span>PROJECT WATCHLIST // TRACKED VIEWED INITIATIVES</span>
+            <div className="inline-flex items-center gap-2 bg-charcoal text-white border-2 border-black px-3 py-1.5 rounded-lg shadow-brutal-sm font-mono text-[10px] sm:text-xs font-bold uppercase max-w-full">
+              <Bookmark className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="truncate">PROJECT WATCHLIST // TRACKED VIEWED INITIATIVES</span>
             </div>
 
             {watchlist.length > 0 && (
@@ -42,9 +42,9 @@ export default function WatchlistPage() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-baseline justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-4">
             <div>
-              <h1 className="font-heading font-black text-3xl sm:text-4xl md:text-5xl uppercase tracking-tighter text-black">
+              <h1 className="font-heading font-black text-2xl sm:text-4xl md:text-5xl uppercase tracking-tighter text-black">
                 PROJECT WATCHLIST
               </h1>
               <p className="font-mono text-xs sm:text-sm text-black/70 max-w-xl pt-1">
@@ -52,7 +52,7 @@ export default function WatchlistPage() {
               </p>
             </div>
 
-            <div className="card-brutal px-4 py-2 rounded-xl border-2 border-black bg-white shadow-brutal-sm font-mono text-xs flex items-center gap-2">
+            <div className="card-brutal px-4 py-2 rounded-xl border-2 border-black bg-white shadow-brutal-sm font-mono text-xs flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
               <span className="font-bold text-black/60">TRACKED ITEMS:</span>
               <span className="font-black text-black bg-primary px-2 py-0.5 rounded border border-black text-sm">
                 {watchlist.length}
@@ -64,7 +64,7 @@ export default function WatchlistPage() {
         {/* ── Main Watchlist Content: Empty vs Populated State ── */}
         {watchlist.length === 0 ? (
           /* True Empty-By-Default State */
-          <div className="card-brutal p-8 sm:p-14 rounded-2xl border-2 border-black bg-white shadow-brutal flex flex-col items-center text-center gap-5 max-w-2xl mx-auto my-8 font-mono">
+          <div className="card-brutal p-6 sm:p-14 rounded-2xl border-2 border-black bg-white shadow-brutal flex flex-col items-center text-center gap-5 max-w-2xl mx-auto my-4 sm:my-8 font-mono w-full">
             <div className="w-16 h-16 rounded-2xl border-2 border-black bg-neutral-100 flex items-center justify-center shadow-brutal-sm">
               <Bookmark className="w-8 h-8 text-black/40" />
             </div>

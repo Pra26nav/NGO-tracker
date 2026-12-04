@@ -138,23 +138,24 @@ export function ConnectWalletButton({ className = "" }: { className?: string }) 
         <button
           onClick={handleOpenLinkModal}
           id="connect-bank-btn"
-          className="btn-brutal bg-white hover:bg-sage text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg flex items-center gap-2 border-2 border-black shadow-brutal-sm cursor-pointer uppercase transition-all"
+          className="btn-brutal bg-white hover:bg-sage text-black font-heading font-black text-[11px] sm:text-xs px-2.5 sm:px-3.5 py-1.5 min-h-[38px] rounded-lg flex items-center gap-1.5 sm:gap-2 border-2 border-black shadow-brutal-sm cursor-pointer uppercase transition-all whitespace-nowrap"
           title="Connect your identity to generate authenticated receipts and make verified donations"
         >
-          <span className="w-2.5 h-2.5 rounded-full border border-black bg-amber-400 shrink-0" />
-          <span>👤 Link UPI / Bank Account</span>
+          <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border border-black bg-amber-400 shrink-0" />
+          <span className="sm:hidden">Link UPI</span>
+          <span className="hidden sm:inline">👤 Link UPI / Bank Account</span>
         </button>
       ) : !userProfile.isLinked && userProfile.isSaved ? (
         /* ── SAVED (UNLINKED) PROFILE PILL ──────────────────────────────── */
         <button
           onClick={() => setMenuOpen(!menuOpen)}
           id="bank-user-profile-badge"
-          className="btn-brutal bg-white text-black font-mono font-bold text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 border-2 border-black shadow-brutal-sm hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer"
+          className="btn-brutal bg-white text-black font-mono font-bold text-[11px] sm:text-xs px-2.5 sm:px-3 py-1.5 min-h-[38px] rounded-lg flex items-center gap-1.5 sm:gap-2 border-2 border-black shadow-brutal-sm hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer"
           title="Account Details Saved Locally (Unlinked)"
         >
-          <span className="w-2.5 h-2.5 rounded-full border border-black bg-amber-400 shrink-0" />
-          <span className="font-heading font-extrabold text-black truncate max-w-[210px] sm:max-w-[270px]">
-            👤 {userProfile.name} • <span className="bg-amber-100 text-amber-950 font-black text-[9px] px-1.5 py-0.5 rounded border border-amber-400 uppercase">Saved (Unlinked)</span>
+          <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border border-black bg-amber-400 shrink-0" />
+          <span className="font-heading font-extrabold text-black truncate max-w-[115px] sm:max-w-[260px]">
+            👤 {userProfile.name} <span className="hidden sm:inline">• <span className="bg-amber-100 text-amber-950 font-black text-[9px] px-1.5 py-0.5 rounded border border-amber-400 uppercase">Saved (Unlinked)</span></span>
           </span>
           <ChevronDown className="w-3.5 h-3.5 text-black shrink-0" />
         </button>
@@ -163,12 +164,12 @@ export function ConnectWalletButton({ className = "" }: { className?: string }) 
         <button
           onClick={() => setMenuOpen(!menuOpen)}
           id="bank-user-profile-badge"
-          className="btn-brutal bg-white text-black font-mono font-bold text-xs px-3 py-1.5 rounded-lg flex items-center gap-2 border-2 border-black shadow-brutal-sm hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer"
+          className="btn-brutal bg-white text-black font-mono font-bold text-[11px] sm:text-xs px-2.5 sm:px-3 py-1.5 min-h-[38px] rounded-lg flex items-center gap-1.5 sm:gap-2 border-2 border-black shadow-brutal-sm hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer"
           title="Institutional Bank & UPI Profile - Linked"
         >
-          <span className="w-2.5 h-2.5 rounded-full border border-black bg-emerald-500 shrink-0" />
-          <span className="font-heading font-extrabold text-black truncate max-w-[210px] sm:max-w-[270px]">
-            👤 {userProfile.name} • {userProfile.bankName.replace("Institutional Escrow Gateway", "").replace("Institutional Escrow", "").trim() || "Bank"} ({userProfile.upiId ? userProfile.upiId : `•••• ${userProfile.accountNumber.slice(-4)}`})
+          <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full border border-black bg-emerald-500 shrink-0" />
+          <span className="font-heading font-extrabold text-black truncate max-w-[115px] sm:max-w-[260px]">
+            👤 {userProfile.name} <span className="hidden sm:inline">• {userProfile.bankName.replace("Institutional Escrow Gateway", "").replace("Institutional Escrow", "").trim() || "Bank"} ({userProfile.upiId ? userProfile.upiId : `•••• ${userProfile.accountNumber.slice(-4)}`})</span>
           </span>
           <ChevronDown className="w-3.5 h-3.5 text-black shrink-0" />
         </button>
@@ -178,7 +179,7 @@ export function ConnectWalletButton({ className = "" }: { className?: string }) 
       {menuOpen && (userProfile.isLinked || userProfile.isSaved) && (
         <>
           <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
-          <div className="absolute right-0 mt-2 w-88 sm:w-96 bg-white border-2 border-black rounded-xl p-4 shadow-brutal-lg z-50 space-y-3 font-mono text-xs">
+          <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-14 sm:top-full mt-1 sm:mt-2 w-auto sm:w-96 bg-white border-2 border-black rounded-xl p-4 shadow-brutal-lg z-50 space-y-3 font-mono text-xs">
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-2 border-b-2 border-black">
               <div className="flex items-center gap-1.5 text-black">
@@ -329,8 +330,8 @@ export function ConnectWalletButton({ className = "" }: { className?: string }) 
 
       {/* ── INTERACTIVE MODAL: SAVE DETAILS vs. LINK ACCOUNT ────────────────── */}
       {isLinkModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="card-brutal max-w-md w-full p-6 rounded-2xl border-4 border-black shadow-brutal-lg bg-white flex flex-col gap-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="card-brutal max-w-md w-full p-4 sm:p-6 rounded-2xl border-4 border-black shadow-brutal-lg bg-white flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
             {/* Header */}
             <div className="flex items-start justify-between pb-3 border-b-2 border-black">
               <div className="flex items-center gap-3">
@@ -412,7 +413,7 @@ export function ConnectWalletButton({ className = "" }: { className?: string }) 
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="text-[10px] uppercase font-bold text-black/70 block mb-1">
                     Account Number:

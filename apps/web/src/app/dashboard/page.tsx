@@ -37,17 +37,17 @@ export default function DashboardPage() {
 
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-20">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-8 flex flex-col gap-8">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
         
         {/* Header Section */}
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <div className="inline-flex items-center gap-2 bg-charcoal text-white border-2 border-black px-3.5 py-1.5 rounded-lg shadow-brutal-sm font-mono text-xs font-bold uppercase">
-              <LayoutDashboard className="w-4 h-4 text-primary" />
-              <span>FUNDED PROJECTS DASHBOARD // ACTIVE ESCROW ALLOCATIONS</span>
+            <div className="inline-flex items-center gap-2 bg-charcoal text-white border-2 border-black px-3 py-1.5 rounded-lg shadow-brutal-sm font-mono text-[10px] sm:text-xs font-bold uppercase max-w-full">
+              <LayoutDashboard className="w-4 h-4 text-primary shrink-0" />
+              <span className="truncate">FUNDED PROJECTS DASHBOARD // ACTIVE ESCROW ALLOCATIONS</span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="font-mono text-xs font-bold text-black/70">Escrow Standard:</span>
               <span className="bg-sage/40 text-black border-2 border-black px-3 py-1 rounded-lg font-mono text-xs font-black uppercase shadow-brutal-2xs">
                 100% Bound &amp; Verified
@@ -55,9 +55,9 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-baseline justify-between gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-4">
             <div>
-              <h1 className="font-heading font-black text-3xl sm:text-4xl md:text-5xl uppercase tracking-tighter text-black">
+              <h1 className="font-heading font-black text-2xl sm:text-4xl md:text-5xl uppercase tracking-tighter text-black">
                 FUNDED DASHBOARD
               </h1>
               <p className="font-mono text-xs sm:text-sm text-black/70 max-w-xl pt-1">
@@ -66,17 +66,17 @@ export default function DashboardPage() {
             </div>
 
             {/* Metrics Counter Card */}
-            <div className="card-brutal p-4 rounded-xl border-2 border-black bg-white shadow-brutal-sm font-mono text-xs flex items-center gap-4">
+            <div className="card-brutal p-3.5 sm:p-4 rounded-xl border-2 border-black bg-white shadow-brutal-sm font-mono text-xs flex items-center justify-between sm:justify-start gap-4 w-full sm:w-auto">
               <div className="flex flex-col">
                 <span className="text-[10px] text-black/60 font-bold uppercase">TOTAL COMMITTED:</span>
-                <span className="font-heading font-black text-xl text-black">
+                <span className="font-heading font-black text-lg sm:text-xl text-black">
                   ₹{totalFundedInr.toLocaleString("en-IN")}
                 </span>
               </div>
               <div className="h-8 w-0.5 bg-black/20" />
               <div className="flex flex-col">
                 <span className="text-[10px] text-black/60 font-bold uppercase">TENDERS FUNDED:</span>
-                <span className="font-heading font-black text-xl text-black">
+                <span className="font-heading font-black text-lg sm:text-xl text-black">
                   {fundedProjects.length}
                 </span>
               </div>
@@ -87,7 +87,7 @@ export default function DashboardPage() {
         {/* ── Main Dashboard Content: Empty vs Populated State ───── */}
         {fundedProjects.length === 0 ? (
           /* True Empty-By-Default State */
-          <div className="card-brutal p-8 sm:p-14 rounded-2xl border-2 border-black bg-white shadow-brutal flex flex-col items-center text-center gap-5 max-w-2xl mx-auto my-8 font-mono">
+          <div className="card-brutal p-6 sm:p-14 rounded-2xl border-2 border-black bg-white shadow-brutal flex flex-col items-center text-center gap-5 max-w-2xl mx-auto my-4 sm:my-8 font-mono w-full">
             <div className="w-16 h-16 rounded-2xl border-2 border-black bg-neutral-100 flex items-center justify-center shadow-brutal-sm">
               <Coins className="w-8 h-8 text-black/40" />
             </div>
@@ -174,14 +174,14 @@ export default function DashboardPage() {
                     </div>
 
                     {/* Tx Hash with Copy */}
-                    <div className="flex items-center justify-between gap-2 bg-neutral-100 border border-black/30 p-2 rounded-lg text-[10px]">
-                      <span className="font-mono truncate max-w-[260px] text-black/70">
+                    <div className="flex items-center justify-between gap-2 bg-neutral-100 border border-black/30 p-2 rounded-lg text-[10px] min-w-0">
+                      <span className="font-mono break-all sm:truncate flex-1 min-w-0 text-black/70">
                         {item.txHash}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleCopy(item.txHash, item.id)}
-                        className="p-1 rounded bg-white border border-black/40 hover:bg-neutral-200 cursor-pointer shrink-0"
+                        className="p-1.5 rounded bg-white border border-black/40 hover:bg-neutral-200 cursor-pointer shrink-0"
                         title="Copy Tx Hash"
                       >
                         {copiedHash === item.id ? (
@@ -193,10 +193,10 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between pt-3 border-t-2 border-black gap-2">
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between pt-3 border-t-2 border-black gap-2">
                     <Link
                       href="/flow-tracer"
-                      className="btn-brutal flex-1 py-2 px-3 rounded-lg border-2 border-black bg-neutral-100 hover:bg-neutral-200 text-black font-heading font-black text-xs uppercase shadow-brutal-2xs flex items-center justify-center gap-1.5 transition-all text-center"
+                      className="btn-brutal flex-1 min-h-[40px] py-2 px-3 rounded-lg border-2 border-black bg-neutral-100 hover:bg-neutral-200 text-black font-heading font-black text-xs uppercase shadow-brutal-2xs flex items-center justify-center gap-1.5 transition-all text-center"
                     >
                       <Activity className="w-3.5 h-3.5 text-black" />
                       <span>Trace Escrow Flow</span>
@@ -204,7 +204,7 @@ export default function DashboardPage() {
 
                     <Link
                       href="/projects"
-                      className="btn-brutal flex-1 py-2 px-3 rounded-lg border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-xs uppercase shadow-brutal-2xs flex items-center justify-center gap-1.5 transition-all text-center"
+                      className="btn-brutal flex-1 min-h-[40px] py-2 px-3 rounded-lg border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-xs uppercase shadow-brutal-2xs flex items-center justify-center gap-1.5 transition-all text-center"
                     >
                       <span>View Tender</span>
                       <ArrowRight className="w-3.5 h-3.5 text-black" />

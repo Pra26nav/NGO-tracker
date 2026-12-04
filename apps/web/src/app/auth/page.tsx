@@ -131,7 +131,7 @@ export default function AuthPage() {
         </div>
 
         {/* Focused Brutalist Card */}
-        <div className="card-brutal p-6 sm:p-7 rounded-2xl border-2 border-black bg-white flex flex-col gap-5 shadow-brutal">
+        <div className="card-brutal p-4 sm:p-7 rounded-2xl border-2 border-black bg-white flex flex-col gap-4 sm:gap-5 shadow-brutal">
           
           {/* Tab Selector: Log In vs Sign Up */}
           <div className="grid grid-cols-2 p-1 rounded-xl bg-neutral-100 border-2 border-black shadow-brutal-xs font-heading font-black text-xs uppercase">
@@ -141,7 +141,7 @@ export default function AuthPage() {
                 setMode("LOGIN");
                 setErrorMessage(null);
               }}
-              className={`py-2 px-3 rounded-lg border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`min-h-[44px] py-2 px-3 rounded-lg border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                 mode === "LOGIN"
                   ? "bg-black text-white border-black shadow-brutal-2xs"
                   : "border-transparent text-black/60 hover:text-black"
@@ -157,7 +157,7 @@ export default function AuthPage() {
                 setMode("SIGNUP");
                 setErrorMessage(null);
               }}
-              className={`py-2 px-3 rounded-lg border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+              className={`min-h-[44px] py-2 px-3 rounded-lg border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                 mode === "SIGNUP"
                   ? "bg-black text-white border-black shadow-brutal-2xs"
                   : "border-transparent text-black/60 hover:text-black"
@@ -184,9 +184,9 @@ export default function AuthPage() {
                   value={userId}
                   onChange={(e) => setUserId(e.target.value)}
                   placeholder="e.g. USR-DONOR-8821 or NGO-VIDARBHA-04"
-                  className="input-brutal pr-8 font-black"
+                  className="input-brutal min-h-[44px] pr-8 font-black"
                 />
-                <User className="w-4 h-4 text-black/40 absolute right-3 top-3 pointer-events-none" />
+                <User className="w-4 h-4 text-black/40 absolute right-3 top-3.5 pointer-events-none" />
               </div>
             </div>
 
@@ -203,9 +203,9 @@ export default function AuthPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="officer@organization.org"
-                  className="input-brutal pr-8 font-semibold"
+                  className="input-brutal min-h-[44px] pr-8 font-semibold"
                 />
-                <Mail className="w-4 h-4 text-black/40 absolute right-3 top-3 pointer-events-none" />
+                <Mail className="w-4 h-4 text-black/40 absolute right-3 top-3.5 pointer-events-none" />
               </div>
             </div>
 
@@ -222,9 +222,9 @@ export default function AuthPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••••••"
-                  className="input-brutal pr-8 font-mono"
+                  className="input-brutal min-h-[44px] pr-8 font-mono"
                 />
-                <Lock className="w-4 h-4 text-black/40 absolute right-3 top-3 pointer-events-none" />
+                <Lock className="w-4 h-4 text-black/40 absolute right-3 top-3.5 pointer-events-none" />
               </div>
             </div>
 
@@ -240,26 +240,26 @@ export default function AuthPage() {
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="••••••••••••"
-                  className="input-brutal font-mono"
+                  className="input-brutal min-h-[44px] font-mono"
                 />
               </div>
             )}
 
             {/* Required Role Selector: View as Donor vs. View as NGO */}
             <div className="flex flex-col gap-1.5 pt-1">
-              <label className="text-[11px] font-bold uppercase text-black/80 flex items-center justify-between">
+              <label className="text-[11px] font-bold uppercase text-black/80 flex items-center justify-between flex-wrap gap-1">
                 <span>LOCK SESSION ROLE:</span>
                 <span className="text-[10px] text-black/50">Locked for active session</span>
               </label>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
                     setRole("DONOR");
                     if (userId.startsWith("NGO-")) setUserId("USR-DONOR-8821");
                   }}
-                  className={`p-3 rounded-xl border-2 text-left flex flex-col gap-1 cursor-pointer transition-all ${
+                  className={`min-h-[44px] p-3.5 rounded-xl border-2 text-left flex flex-col gap-1 cursor-pointer transition-all w-full ${
                     role === "DONOR"
                       ? "bg-sage/40 border-black ring-2 ring-black shadow-brutal-sm"
                       : "bg-white border-black/30 hover:border-black text-black/70"
@@ -287,7 +287,7 @@ export default function AuthPage() {
                     setRole("NGO");
                     if (userId.startsWith("USR-")) setUserId("NGO-VIDARBHA-04");
                   }}
-                  className={`p-3 rounded-xl border-2 text-left flex flex-col gap-1 cursor-pointer transition-all ${
+                  className={`min-h-[44px] p-3.5 rounded-xl border-2 text-left flex flex-col gap-1 cursor-pointer transition-all w-full ${
                     role === "NGO"
                       ? "bg-primary/40 border-black ring-2 ring-black shadow-brutal-sm"
                       : "bg-white border-black/30 hover:border-black text-black/70"
@@ -330,7 +330,7 @@ export default function AuthPage() {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="btn-brutal w-full py-3.5 mt-2 rounded-xl border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-sm uppercase flex items-center justify-center gap-2 shadow-brutal-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="btn-brutal w-full min-h-[44px] py-3.5 mt-2 rounded-xl border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-sm uppercase flex items-center justify-center gap-2 shadow-brutal-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (
                 <>
@@ -356,18 +356,18 @@ export default function AuthPage() {
             <span className="text-[10px] uppercase font-black text-black/60 text-center">
               ⚡ ONE-CLICK DEMO FILL &amp; TEST:
             </span>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => handleApplyPreset("DONOR", "donor@blackholeledger.org", "USR-DONOR-8821", "Public Donors Syndicate")}
-                className="btn-brutal px-2.5 py-1.5 rounded-lg border border-black bg-white hover:bg-sage/40 text-[10px] font-bold text-center cursor-pointer"
+                className="btn-brutal min-h-[44px] w-full px-2.5 py-2 rounded-lg border border-black bg-white hover:bg-sage/40 text-[11px] font-bold text-center cursor-pointer"
               >
                 👤 Donor Demo
               </button>
               <button
                 type="button"
                 onClick={() => handleApplyPreset("NGO", "ops@vidarbhawater.org", "NGO-VIDARBHA-04", "Vidarbha Water Resilience Trust")}
-                className="btn-brutal px-2.5 py-1.5 rounded-lg border border-black bg-white hover:bg-primary/40 text-[10px] font-bold text-center cursor-pointer"
+                className="btn-brutal min-h-[44px] w-full px-2.5 py-2 rounded-lg border border-black bg-white hover:bg-primary/40 text-[11px] font-bold text-center cursor-pointer"
               >
                 🏛️ NGO Demo
               </button>

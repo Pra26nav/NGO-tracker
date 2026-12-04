@@ -386,7 +386,7 @@ export default function TrancheMilestoneTestbed({
                 25% Gated Drip Releases
               </span>
             </div>
-            <h2 className="font-heading font-black text-2xl sm:text-3xl text-black uppercase tracking-tight pt-1">
+            <h2 className="font-heading font-black text-xl sm:text-3xl text-black uppercase tracking-tight pt-1">
               TRANCHE &amp; MILESTONE RELEASE TESTBED
             </h2>
             <p className="font-mono text-xs text-black/70">
@@ -458,15 +458,15 @@ export default function TrancheMilestoneTestbed({
           </div>
 
           <div className="p-3 bg-white rounded-lg border border-black/30 flex flex-col gap-1.5 text-[11px]">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-1">
               <span className="text-black/60 font-bold uppercase">Locked Vendor Entity:</span>
-              <strong className="text-black truncate max-w-[200px]" title={TENDER_VENDOR_ENTITIES[currentTender.tenderId]?.name}>
+              <strong className="text-black truncate max-w-full sm:max-w-[200px]" title={TENDER_VENDOR_ENTITIES[currentTender.tenderId]?.name}>
                 {TENDER_VENDOR_ENTITIES[currentTender.tenderId]?.name || "Certified Vidarbha Infrastructure Contractor"}
               </strong>
             </div>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-1">
               <span className="text-black/60 font-bold uppercase">Settlement VPA:</span>
-              <span className="bg-sage/40 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold">
+              <span className="bg-sage/40 px-1.5 py-0.5 rounded font-mono text-[10px] font-bold break-all">
                 {TENDER_VENDOR_ENTITIES[currentTender.tenderId]?.settlementId || `VPA-SETTLE-TND${currentTender.tenderId}`}
               </span>
             </div>
@@ -905,10 +905,10 @@ export default function TrancheMilestoneTestbed({
                       </div>
 
                       {m.workProofHash && (
-                        <div className="flex items-center justify-between pt-1 border-t border-emerald-600/30 text-[11px]">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pt-1 border-t border-emerald-600/30 text-[11px]">
                           <span className="text-emerald-900 font-bold shrink-0">Bytes32 Proof:</span>
                           <span
-                            className="text-emerald-950 font-mono font-black truncate max-w-[260px] bg-white/80 px-1.5 py-0.5 rounded border border-emerald-600/40"
+                            className="text-emerald-950 font-mono font-black break-all sm:truncate max-w-full sm:max-w-[260px] bg-white/80 px-1.5 py-0.5 rounded border border-emerald-600/40"
                             title={m.workProofHash}
                           >
                             {m.workProofHash}
@@ -916,13 +916,13 @@ export default function TrancheMilestoneTestbed({
                         </div>
                       )}
                       {m.releasedTxHash && (
-                        <div className="flex items-center justify-between pt-0.5 text-[11px]">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 pt-0.5 text-[11px]">
                           <span className="text-emerald-900 font-bold shrink-0">Amoy Tx:</span>
                           <a
                             href={`https://amoy.polygonscan.com/tx/${m.releasedTxHash}`}
                             target="_blank"
                             rel="noreferrer"
-                            className="text-emerald-950 font-mono font-bold hover:underline truncate max-w-[260px]"
+                            className="text-emerald-950 font-mono font-bold hover:underline break-all sm:truncate max-w-full sm:max-w-[260px]"
                           >
                             {m.releasedTxHash}
                           </a>

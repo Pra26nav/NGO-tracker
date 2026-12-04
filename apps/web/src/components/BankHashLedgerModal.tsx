@@ -383,7 +383,7 @@ export function BankHashLedgerModal({ isOpen, onClose, embedded = false }: BankH
   if (!isOpen && !embedded) return null;
 
   const content = (
-    <div className={`w-full flex flex-col gap-5 ${embedded ? "bg-white p-5 rounded-2xl border-2 border-black shadow-brutal" : "bg-white p-6 rounded-2xl border-2 border-black shadow-brutal-lg max-w-6xl w-full mx-auto max-h-[92vh] overflow-y-auto"}`}>
+    <div className={`w-full flex flex-col gap-5 ${embedded ? "bg-white p-4 sm:p-5 rounded-2xl border-2 border-black shadow-brutal" : "bg-white p-4 sm:p-6 rounded-2xl border-2 border-black shadow-brutal-lg max-w-6xl w-full mx-auto max-h-[92vh] overflow-y-auto"}`}>
       
       {/* ── Statement Header & Passbook Badge ── */}
       <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b-2 border-black">

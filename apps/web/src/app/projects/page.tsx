@@ -1249,44 +1249,44 @@ export default function ProjectsPage() {
 
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-20">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-8 flex flex-col gap-8">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
         
         {/* Header Section */}
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <div className="inline-flex items-center gap-2 bg-charcoal text-white border-2 border-black px-3.5 py-1.5 rounded-lg shadow-brutal-sm w-fit font-mono text-xs font-bold uppercase">
+            <div className="inline-flex items-center gap-2 bg-charcoal text-white border-2 border-black px-3 py-1.5 rounded-lg shadow-brutal-sm w-fit max-w-full font-mono text-[10px] sm:text-xs font-bold uppercase">
               {activeRole === "DONOR" ? (
                 <>
-                  <HeartHandshake className="w-4 h-4 text-emerald-400" />
-                  <span>PUBLIC DONOR PORTAL // CONTRIBUTE &amp; VERIFY IMPACT</span>
+                  <HeartHandshake className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="truncate">PUBLIC DONOR PORTAL // CONTRIBUTE &amp; VERIFY IMPACT</span>
                 </>
               ) : (
                 <>
-                  <Building2 className="w-4 h-4 text-primary" />
-                  <span>NGO OPERATIONS PORTAL // CAMPAIGNS, TENDERS &amp; DISBURSEMENTS</span>
+                  <Building2 className="w-4 h-4 text-primary shrink-0" />
+                  <span className="truncate">NGO OPERATIONS PORTAL // CAMPAIGNS, TENDERS &amp; DISBURSEMENTS</span>
                 </>
               )}
             </div>
 
             {/* Locked Session Role Badge */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <span className="font-mono text-xs font-bold text-black/70">Session Mode:</span>
               <div
-                className={`text-xs font-heading font-black px-3.5 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 shadow-brutal-2xs ${
+                className={`text-xs font-heading font-black px-3 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 shadow-brutal-2xs max-w-full ${
                   activeRole === "DONOR" ? "bg-sage/40 text-black" : "bg-primary text-black"
                 }`}
               >
-                <span className={`w-2 h-2 rounded-full border border-black ${activeRole === "DONOR" ? "bg-emerald-500" : "bg-primary"}`} />
-                <span>{activeRole === "DONOR" ? "DONOR VIEW (LOCKED)" : "NGO PORTAL (LOCKED)"}</span>
+                <span className={`w-2 h-2 rounded-full border border-black shrink-0 ${activeRole === "DONOR" ? "bg-emerald-500" : "bg-primary"}`} />
+                <span className="truncate">{activeRole === "DONOR" ? "DONOR VIEW (LOCKED)" : "NGO PORTAL (LOCKED)"}</span>
                 {ledger.session?.userId && (
-                  <span className="text-[10px] opacity-75 font-mono">[{ledger.session.userId}]</span>
+                  <span className="hidden sm:inline text-[10px] opacity-75 font-mono">[{ledger.session.userId}]</span>
                 )}
               </div>
             </div>
           </div>
 
           <div className="flex flex-wrap items-baseline justify-between gap-4">
-            <h1 className="font-heading font-black text-4xl sm:text-5xl md:text-6xl uppercase tracking-tighter text-black">
+            <h1 className="font-heading font-black text-2xl sm:text-4xl md:text-6xl uppercase tracking-tighter text-black">
               PROJECTS &amp; FUNDING
             </h1>
             <p className="font-mono text-xs sm:text-sm text-black/70 max-w-xl">
@@ -2192,7 +2192,7 @@ export default function ProjectsPage() {
                                         </div>
                                       ) : (
                                         <div className="flex flex-col gap-2 animate-in fade-in duration-200">
-                                          <div className="grid grid-cols-2 gap-2">
+                                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                             {trancheEvidence.map((item) => (
                                               <button
                                                 key={item.id}
@@ -2599,7 +2599,7 @@ export default function ProjectsPage() {
                                   <div className="w-10 h-10 rounded-full bg-primary/20 border border-black flex items-center justify-center">
                                     <UploadCloud className="w-5 h-5 text-black" />
                                   </div>
-                                  <span className="font-heading font-black text-xs text-black uppercase truncate max-w-[240px]">
+                                  <span className="font-heading font-black text-xs text-black uppercase truncate max-w-full sm:max-w-[240px]">
                                     {proofUploadFileName}
                                   </span>
                                   <span className="text-[10px] text-black/60 font-mono">
@@ -2631,9 +2631,9 @@ export default function ProjectsPage() {
                                     />
                                   </div>
 
-                                  <div className="flex items-center justify-between text-[11px] pt-1 border-t border-black/10">
+                                  <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] pt-1 border-t border-black/10">
                                     <span className="text-black/60 font-bold uppercase">Locked Address:</span>
-                                    <span className="font-mono text-[10px] text-black/80 truncate max-w-[200px]" title={activeTargetTender.winningVendor}>
+                                    <span className="font-mono text-[10px] text-black/80 break-all sm:truncate max-w-full sm:max-w-[200px]" title={activeTargetTender.winningVendor}>
                                       {activeTargetTender.winningVendor}
                                     </span>
                                   </div>
@@ -3941,7 +3941,7 @@ export default function ProjectsPage() {
               <div className="p-2.5 rounded-lg border-2 border-black bg-primary/15 flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
                   <span className="text-[10px] uppercase font-bold text-black/70 block">Immutable Evidence SHA-256 Hash:</span>
-                  <span className="font-mono text-[11px] font-black text-black truncate block" title={previewEvidence.proofHash}>
+                  <span className="font-mono text-[11px] font-black text-black break-all block" title={previewEvidence.proofHash}>
                     {previewEvidence.proofHash}
                   </span>
                 </div>

@@ -496,20 +496,20 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
   );
 
   return (
-    <div className="min-h-screen flex flex-col w-full">
-      {/* ── Top Bar Header (Uncluttered) ────────────────────────── */}
+    <div className="min-h-screen flex flex-col w-full max-w-full overflow-x-clip">
+      {/* ── Top Bar Header (Uncluttered & Mobile Responsive) ────── */}
       <header className="sticky top-0 z-40 w-full bg-primary border-b-2 border-black">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5">
-          <div className="flex items-center justify-between gap-2 md:gap-4 flex-nowrap w-full">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-2 sm:py-2.5">
+          <div className="flex items-center justify-between gap-2 md:gap-4 flex-wrap sm:flex-nowrap w-full">
             
             {/* Left: Mobile Drawer Trigger + Brand Logo & Title */}
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink">
               {/* Mobile Menu Hamburger (Visible on small screens) */}
               {!isAuth && (
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen((prev) => !prev)}
-                  className="md:hidden p-2 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 shadow-brutal-xs flex items-center justify-center cursor-pointer"
+                  className="md:hidden min-h-[40px] min-w-[40px] p-2 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 shadow-brutal-xs flex items-center justify-center cursor-pointer shrink-0"
                   title="Toggle Navigation Menu"
                   aria-label="Toggle Navigation Menu"
                 >
@@ -518,7 +518,7 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
               )}
 
               {/* Aperture / Escrow Glyph */}
-              <div className="w-9 h-9 bg-primary border-2 border-black rounded-lg flex items-center justify-center shadow-brutal-sm">
+              <div className="hidden sm:flex w-9 h-9 bg-primary border-2 border-black rounded-lg items-center justify-center shadow-brutal-sm shrink-0">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
                   <circle cx="12" cy="12" r="8" stroke="#000000" strokeWidth="2.5" />
                   <circle cx="12" cy="12" r="3" fill="#000000" />
@@ -528,19 +528,19 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
 
               <Link
                 href="/"
-                className="bg-white border-2 border-black px-3 py-1.5 rounded-lg shadow-brutal-sm flex items-center gap-2 hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-none transition-all"
+                className="bg-white border-2 border-black px-2 sm:px-3 py-1.5 rounded-lg shadow-brutal-sm flex items-center gap-1.5 sm:gap-2 hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-none transition-all min-w-0"
               >
-                <span className="font-heading font-black text-sm sm:text-base tracking-tight text-black whitespace-nowrap">
+                <span className="font-heading font-black text-xs sm:text-base tracking-tight text-black whitespace-nowrap truncate">
                   BLACK HOLE LEDGER
                 </span>
-                <span className="bg-charcoal text-primary text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-black uppercase">
+                <span className="hidden sm:inline-block bg-charcoal text-primary text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border border-black uppercase shrink-0">
                   ESCROW
                 </span>
               </Link>
             </div>
 
             {/* Right Status Pill, Identity Badge, Wallet, & Notifications */}
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end shrink-0">
               {/* Locked User Identity Badge */}
               {ledger.isAuthenticated && ledger.session ? (
                 <div
@@ -620,7 +620,7 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
 
                 {/* Notification Dropdown Popover */}
                 {isNotifOpen && (
-                  <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 bg-white border-2 border-black rounded-xl shadow-brutal-lg z-50 overflow-hidden font-mono text-xs animate-in fade-in zoom-in-95 duration-150">
+                  <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-14 sm:top-full mt-1 sm:mt-2 w-auto sm:w-96 bg-white border-2 border-black rounded-xl shadow-brutal-lg z-50 overflow-hidden font-mono text-xs animate-in fade-in zoom-in-95 duration-150">
                     <div className="p-3 bg-neutral-900 text-white flex items-center justify-between border-b-2 border-black">
                       <div className="flex items-center gap-2">
                         <Bell className="w-4 h-4 text-primary" />
@@ -741,13 +741,14 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
               {!ledger.isAuthenticated && (
                 <Link
                   href="/auth"
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight shadow-brutal-sm hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer whitespace-nowrap ${
+                  className={`flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[38px] rounded-lg border-2 border-black font-heading font-black text-[11px] sm:text-xs uppercase tracking-tight shadow-brutal-sm hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer whitespace-nowrap ${
                     isAuth ? "bg-black text-white shadow-none" : "bg-white text-black hover:bg-neutral-100"
                   }`}
                   title="Log In or Create an Account"
                 >
-                  <LogIn className="w-3.5 h-3.5 text-black" />
-                  <span>LOGIN / SIGNUP</span>
+                  <LogIn className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden">LOGIN</span>
+                  <span className="hidden sm:inline">LOGIN / SIGNUP</span>
                 </Link>
               )}
             </div>
@@ -796,8 +797,8 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
 
       {/* ── Link Bank & UPI Modal ───────────────────────────────── */}
       {ledger.isBankModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs animate-in fade-in duration-150 font-mono text-xs">
-          <div className="w-full max-w-lg bg-white border-2 border-black rounded-2xl shadow-brutal p-6 flex flex-col gap-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4 backdrop-blur-xs animate-in fade-in duration-150 font-mono text-xs">
+          <div className="w-full max-w-lg bg-white border-2 border-black rounded-2xl shadow-brutal p-4 sm:p-6 flex flex-col gap-4 sm:gap-5 max-h-[90vh] overflow-y-auto">
             {/* Modal Header */}
             <div className="flex items-start justify-between pb-3 border-b-2 border-black">
               <div className="flex items-center gap-2.5">

@@ -268,14 +268,14 @@ export default function ReconciliationPage() {
 
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-20">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 pt-8 flex flex-col gap-8">
+      <div className="max-w-[1440px] mx-auto px-3 sm:px-6 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
         
         {/* Header Section */}
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <div className="inline-flex items-center gap-2 bg-charcoal text-white border-2 border-black px-3.5 py-1.5 rounded-lg shadow-brutal-sm w-fit font-mono text-xs font-bold uppercase">
-              <Scale className="w-4 h-4 text-primary" />
-              <span>
+            <div className="inline-flex items-center gap-2 bg-charcoal text-white border-2 border-black px-3 py-1.5 rounded-lg shadow-brutal-sm w-fit max-w-full font-mono text-[10px] sm:text-xs font-bold uppercase">
+              <Scale className="w-4 h-4 text-primary shrink-0" />
+              <span className="truncate">
                 {activeRole === "DONOR"
                   ? "PUBLIC DONOR AUDIT // DETECTING INVOICE FORGERIES & PDF DISCREPANCIES"
                   : "NGO COMPLIANCE WORKSPACE // SUBMIT VERIFIED INVOICES & PROVE ZERO-DELTA REPORTING"}
@@ -292,7 +292,7 @@ export default function ReconciliationPage() {
           </div>
 
           <div className="flex flex-wrap items-baseline justify-between gap-4">
-            <h1 className="font-heading font-black text-4xl sm:text-5xl md:text-6xl uppercase tracking-tighter text-black">
+            <h1 className="font-heading font-black text-2xl sm:text-4xl md:text-6xl uppercase tracking-tighter text-black">
               AUDIT &amp; COMPLIANCE
             </h1>
             <p className="font-mono text-xs sm:text-sm text-black/70 max-w-xl">
