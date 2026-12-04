@@ -5,6 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLedger, UserRole } from "@/context/ledger-context";
 import {
+  validateEmailDomain,
+  validateUsernameIdentifier,
+  evaluatePasswordStrength,
+} from "@/lib/auth-validation";
+import {
   ShieldCheck,
   LogIn,
   UserPlus,
@@ -18,6 +23,8 @@ import {
   RefreshCw,
   ArrowRight,
   Sparkles,
+  Check,
+  X,
 } from "lucide-react";
 
 type AuthMode = "LOGIN" | "SIGNUP";
@@ -42,12 +49,15 @@ export default function AuthPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
+  const passwordStrength = evaluatePasswordStrength(password);
+
   // One-click demo presets
   const handleApplyPreset = (presetRole: UserRole, presetEmail: string, presetUserId: string, presetOrg: string) => {
     setRole(presetRole);
     setEmail(presetEmail);
     setUserId(presetUserId);
     setPassword("DemoSecurePass#2026");
+    setConfirmPassword("DemoSecurePass#2026");
     setFullName(presetRole === "DONOR" ? "Priya Sharma (Verified Donor)" : "Vidarbha Water Resilience Trust Ops");
     setOrganizationName(presetOrg);
     setErrorMessage(null);
@@ -65,17 +75,42 @@ export default function AuthPage() {
       setErrorMessage("Please enter your User ID or Unique Identifier.");
       return;
     }
-    if (!cleanEmail || !cleanEmail.includes("@")) {
-      setErrorMessage("Please enter a valid email address.");
-      return;
-    }
-    if (!password || password.length < 6) {
-      setErrorMessage("Password must be at least 6 characters in length.");
-      return;
-    }
+
     if (mode === "SIGNUP") {
+      const uidCheck = validateUsernameIdentifier(cleanUserId);
+      if (!uidCheck.valid) {
+        setErrorMessage(uidCheck.error || "Invalid username or email-style identifier.");
+        return;
+      }
+
+      const emailCheck = validateEmailDomain(cleanEmail);
+      if (!emailCheck.valid) {
+        setErrorMessage(
+          emailCheck.error ||
+            "Only legitimate email domains (such as @gmail.com, @outlook.com, .org, .in, .edu) are accepted."
+        );
+        return;
+      }
+
+      if (!passwordStrength.isValid) {
+        setErrorMessage(
+          passwordStrength.error ||
+            "Password must be at least 8 characters and include uppercase, lowercase, number, and special character."
+        );
+        return;
+      }
+
       if (password !== confirmPassword) {
         setErrorMessage("Passwords do not match. Please re-enter.");
+        return;
+      }
+    } else {
+      if (!cleanEmail || !cleanEmail.includes("@")) {
+        setErrorMessage("Please enter a valid email address.");
+        return;
+      }
+      if (!password || password.length < 6) {
+        setErrorMessage("Password must be at least 6 characters in length.");
         return;
       }
     }
@@ -199,7 +234,9 @@ export default function AuthPage() {
             <div className="flex flex-col gap-1">
               <label className="text-[11px] font-bold uppercase text-black/80 flex items-center justify-between">
                 <span>EMAIL ADDRESS:</span>
-                <span className="text-[10px] text-black/50 font-normal">Required</span>
+                <span className="text-[10px] text-black/50 font-normal">
+                  {mode === "SIGNUP" ? "Verified domain required" : "Required"}
+                </span>
               </label>
               <div className="relative">
                 <input
@@ -212,13 +249,20 @@ export default function AuthPage() {
                 />
                 <Mail className="w-4 h-4 text-black/40 absolute right-3 top-3.5 pointer-events-none" />
               </div>
+              {mode === "SIGNUP" && (
+                <p className="text-[10px] text-black/60 leading-snug">
+                  Accepted domains: @gmail.com, @outlook.com, @yahoo.com, @proton.me, .org, .in, .edu, .ac.in, .gov.in
+                </p>
+              )}
             </div>
 
             {/* Required Input 3: Password */}
             <div className="flex flex-col gap-1">
               <label className="text-[11px] font-bold uppercase text-black/80 flex items-center justify-between">
                 <span>PASSWORD:</span>
-                <span className="text-[10px] text-black/50 font-normal">Min. 6 chars</span>
+                <span className="text-[10px] text-black/50 font-normal">
+                  {mode === "SIGNUP" ? "8+ chars, Aa1!" : "Min. 6 chars"}
+                </span>
               </label>
               <div className="relative">
                 <input
@@ -231,6 +275,59 @@ export default function AuthPage() {
                 />
                 <Lock className="w-4 h-4 text-black/40 absolute right-3 top-3.5 pointer-events-none" />
               </div>
+
+              {/* Live Password Strength Meter & Rules Checklist on Signup */}
+              {mode === "SIGNUP" && (
+                <div className="mt-1.5 p-2.5 rounded-xl border-2 border-black bg-neutral-50 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase">
+                    <span className="text-black/70">PASSWORD STRENGTH:</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded border border-black font-black ${
+                        passwordStrength.label === "STRONG"
+                          ? "bg-emerald-200 text-emerald-950"
+                          : passwordStrength.label === "GOOD"
+                          ? "bg-amber-200 text-amber-950"
+                          : passwordStrength.label === "FAIR"
+                          ? "bg-orange-200 text-orange-950"
+                          : "bg-red-200 text-red-950"
+                      }`}
+                    >
+                      {passwordStrength.label} ({passwordStrength.score}/5)
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-black/10 rounded-full overflow-hidden border border-black/20">
+                    <div
+                      className={`h-full transition-all duration-200 ${
+                        passwordStrength.label === "STRONG"
+                          ? "bg-emerald-500"
+                          : passwordStrength.label === "GOOD"
+                          ? "bg-amber-400"
+                          : passwordStrength.label === "FAIR"
+                          ? "bg-orange-500"
+                          : "bg-red-500"
+                      }`}
+                      style={{ width: `${(passwordStrength.score / 5) * 100}%` }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 gap-1 pt-0.5">
+                    {passwordStrength.rules.map((rule) => (
+                      <div
+                        key={rule.id}
+                        className={`flex items-center gap-1.5 text-[10px] font-mono ${
+                          rule.met ? "text-emerald-900 font-bold" : "text-black/60"
+                        }`}
+                      >
+                        {rule.met ? (
+                          <Check className="w-3 h-3 text-emerald-700 shrink-0" />
+                        ) : (
+                          <X className="w-3 h-3 text-red-600 shrink-0" />
+                        )}
+                        <span>{rule.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Sign Up Additional Fields */}

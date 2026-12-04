@@ -17,6 +17,7 @@ from db import (
     close_db,
     get_db_status,
     get_user_by_id_or_email,
+    find_existing_user,
     save_user,
     update_user_profile,
     get_user_activity,
@@ -33,6 +34,11 @@ from db import (
     mark_proof_released,
     hash_password,
     verify_password,
+)
+from auth_validation import (
+    validate_email_domain,
+    validate_username_identifier,
+    validate_password_strength,
 )
 from security import (
     AuthContext,
@@ -371,14 +377,40 @@ async def register_user(req: RegisterRequest):
     if role not in ("DONOR", "NGO"):
         raise HTTPException(status_code=400, detail="Invalid role. Must be DONOR or NGO.")
 
-    identifier = req.userId or req.email
-    existing = await get_user_by_id_or_email(identifier)
-    if existing:
-        raise HTTPException(status_code=409, detail="User with this identifier already exists.")
+    clean_user_id = (req.userId or "").strip()
+    clean_email = (req.email or "").strip().lower()
 
+    # 1. Validate email format and legitimate domain allowlist
+    email_ok, email_err = validate_email_domain(clean_email)
+    if not email_ok:
+        raise HTTPException(status_code=400, detail=email_err)
+
+    # If userId was provided (including email-style usernames), validate format & domain
+    if clean_user_id:
+        uid_ok, uid_err = validate_username_identifier(clean_user_id)
+        if not uid_ok:
+            raise HTTPException(status_code=400, detail=uid_err)
+
+    # 2. Enforce password strength requirements
+    pw_ok, missing_rules = validate_password_strength(req.password or "")
+    if not pw_ok:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Password is too weak. Missing: {', '.join(missing_rules)}.",
+        )
+
+    # 3. Case-insensitive duplicate check for BOTH username/userId and email
+    existing = await find_existing_user(user_id=clean_user_id or None, email=clean_email)
+    if existing:
+        raise HTTPException(
+            status_code=409,
+            detail="This username is taken. Try some other username",
+        )
+
+    resolved_user_id = clean_user_id or f"USR-{role}-{int(datetime.now().timestamp())}"
     saved = await save_user({
-        "userId": req.userId or f"USR-{role}-{int(datetime.now().timestamp())}",
-        "email": req.email,
+        "userId": resolved_user_id,
+        "email": clean_email,
         "password": req.password,
         "role": role,
         "fullName": req.fullName or "",

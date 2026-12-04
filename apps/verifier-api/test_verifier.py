@@ -214,3 +214,88 @@ def test_duplicate_invoice_and_hash_mismatch_gates():
         json={"workProofHash": proof_hash},
     )
     assert replay_release.status_code == 409
+
+
+def test_strict_signup_validation_and_duplicate_checks():
+    import time
+
+    suffix = str(int(time.time() * 1000))
+
+    # 1. Fake / unapproved email domain blocked (e.g. name@cmail.com, tempmail.com)
+    bad_domain = client.post(
+        "/api/auth/register",
+        json={
+            "userId": f"signup-user-{suffix}",
+            "email": f"name-{suffix}@cmail.com",
+            "password": "StrongPassword#123",
+            "role": "DONOR",
+        },
+    )
+    assert bad_domain.status_code == 400
+    assert "legitimate email domains" in bad_domain.json()["detail"].lower()
+
+    # Email-style username with fake domain blocked too
+    bad_uid_domain = client.post(
+        "/api/auth/register",
+        json={
+            "userId": f"alias-{suffix}@tempmail.com",
+            "email": f"valid-{suffix}@gmail.com",
+            "password": "StrongPassword#123",
+            "role": "DONOR",
+        },
+    )
+    assert bad_uid_domain.status_code == 400
+
+    # 2. Weak password rejected (missing uppercase, digit, special char, <8 chars)
+    weak_pw = client.post(
+        "/api/auth/register",
+        json={
+            "userId": f"signup-weak-{suffix}",
+            "email": f"valid-{suffix}@gmail.com",
+            "password": "weak",
+            "role": "DONOR",
+        },
+    )
+    assert weak_pw.status_code == 400
+    assert "password" in weak_pw.json()["detail"].lower()
+
+    # 3. Legitimate domain (.gmail.com / .ac.in / .org) + strong password succeeds
+    unique_uid = f"SignupUser_{suffix}"
+    unique_email = f"officer.{suffix}@iitb.ac.in"
+    ok_signup = client.post(
+        "/api/auth/register",
+        json={
+            "userId": unique_uid,
+            "email": unique_email,
+            "password": "StrongPassword#123",
+            "role": "NGO",
+        },
+    )
+    assert ok_signup.status_code == 200
+    assert ok_signup.json()["success"] is True
+
+    # 4. Duplicate username (case-insensitive) rejected with HTTP 409 & exact message
+    dup_uid = client.post(
+        "/api/auth/register",
+        json={
+            "userId": unique_uid.lower(),
+            "email": f"other.{suffix}@gmail.com",
+            "password": "StrongPassword#123",
+            "role": "DONOR",
+        },
+    )
+    assert dup_uid.status_code == 409
+    assert dup_uid.json()["detail"] == "This username is taken. Try some other username"
+
+    # 5. Duplicate email (case-insensitive) with fresh username also rejected with HTTP 409
+    dup_email = client.post(
+        "/api/auth/register",
+        json={
+            "userId": f"FreshUser_{suffix}",
+            "email": unique_email.upper(),
+            "password": "StrongPassword#123",
+            "role": "DONOR",
+        },
+    )
+    assert dup_email.status_code == 409
+    assert dup_email.json()["detail"] == "This username is taken. Try some other username"

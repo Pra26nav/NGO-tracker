@@ -1,4 +1,5 @@
 import os
+import re
 import hashlib
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
@@ -118,32 +119,63 @@ def get_db_status() -> Dict[str, Any]:
 
 
 # ── USERS COLLECTION ─────────────────────────────────────────────
-async def get_user_by_id_or_email(identifier: str) -> Optional[Dict[str, Any]]:
-    clean = identifier.strip().lower()
+async def find_existing_user(
+    user_id: Optional[str] = None,
+    email: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Case-insensitive lookup checking whether either a username/userId OR email
+    already exists in MongoDB Atlas (or in-memory fallback).
+    """
+    clean_uid = (user_id or "").strip()
+    clean_email = (email or "").strip()
+    candidates_lower = {v.lower() for v in (clean_uid, clean_email) if v}
+    if not candidates_lower:
+        return None
+
     if is_mongo_connected and mongo_db is not None:
         try:
-            doc = await mongo_db["users"].find_one({
-                "$or": [
-                    {"email": clean},
-                    {"userId": identifier.strip()}
-                ]
-            })
-            return sanitize_doc(doc)
-        except Exception as e:
-            print(f"[MongoDB] get_user error: {e}")
+            or_clauses: List[Dict[str, Any]] = []
+            for val in (clean_uid, clean_email):
+                if not val:
+                    continue
+                lower_val = val.lower()
+                regex_clause = {"$regex": f"^{re.escape(val)}$", "$options": "i"}
+                or_clauses.append({"userIdLower": lower_val})
+                or_clauses.append({"email": lower_val})
+                or_clauses.append({"userId": regex_clause})
+                or_clauses.append({"email": regex_clause})
 
-    # In-memory fallback
+            doc = await mongo_db["users"].find_one({"$or": or_clauses})
+            if doc:
+                return sanitize_doc(doc)
+        except Exception as e:
+            print(f"[MongoDB] find_existing_user error: {e}")
+
+    # In-memory fallback (case-insensitive across both userId and email)
     for u in MEMORY_USERS.values():
-        if u.get("email", "").lower() == clean or u.get("userId") == identifier.strip():
+        existing_uid = str(u.get("userId", "")).strip().lower()
+        existing_email = str(u.get("email", "")).strip().lower()
+        if existing_uid in candidates_lower or existing_email in candidates_lower:
             return dict(u)
     return None
 
 
+async def get_user_by_id_or_email(identifier: str) -> Optional[Dict[str, Any]]:
+    clean = (identifier or "").strip()
+    if not clean:
+        return None
+    return await find_existing_user(user_id=clean, email=clean)
+
+
 async def save_user(user_data: Dict[str, Any]) -> Dict[str, Any]:
-    user_id = user_data.get("userId") or f"USR-{user_data.get('role', 'DONOR')}-{Date.now() if False else int(datetime.now().timestamp())}"
+    raw_user_id = (user_data.get("userId") or "").strip()
+    user_id = raw_user_id or f"USR-{user_data.get('role', 'DONOR')}-{int(datetime.now().timestamp())}"
+    clean_email = user_data.get("email", "").strip().lower()
     doc = {
         "userId": user_id,
-        "email": user_data.get("email", "").strip().lower(),
+        "userIdLower": user_id.lower(),
+        "email": clean_email,
         "password_hash": user_data.get("password_hash") or hash_password(user_data.get("password", "")),
         "role": user_data.get("role", "DONOR"),
         "fullName": user_data.get("fullName", ""),
@@ -171,18 +203,29 @@ async def save_user(user_data: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def update_user_profile(user_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    clean_uid = (user_id or "").strip()
     updates["updatedAt"] = datetime.now(timezone.utc).isoformat()
     if is_mongo_connected and mongo_db is not None:
         try:
-            await mongo_db["users"].update_one({"userId": user_id}, {"$set": updates})
-            doc = await mongo_db["users"].find_one({"userId": user_id})
+            regex_uid = {"$regex": f"^{re.escape(clean_uid)}$", "$options": "i"}
+            await mongo_db["users"].update_one(
+                {"$or": [{"userId": clean_uid}, {"userIdLower": clean_uid.lower()}, {"userId": regex_uid}]},
+                {"$set": updates},
+            )
+            doc = await mongo_db["users"].find_one(
+                {"$or": [{"userId": clean_uid}, {"userIdLower": clean_uid.lower()}, {"userId": regex_uid}]}
+            )
             return sanitize_doc(doc)
         except Exception as e:
             print(f"[MongoDB] update_user error: {e}")
 
-    if user_id in MEMORY_USERS:
-        MEMORY_USERS[user_id].update(updates)
-        return dict(MEMORY_USERS[user_id])
+    if clean_uid in MEMORY_USERS:
+        MEMORY_USERS[clean_uid].update(updates)
+        return dict(MEMORY_USERS[clean_uid])
+    for key, u in MEMORY_USERS.items():
+        if str(u.get("userId", "")).strip().lower() == clean_uid.lower():
+            MEMORY_USERS[key].update(updates)
+            return dict(MEMORY_USERS[key])
     return None
 
 

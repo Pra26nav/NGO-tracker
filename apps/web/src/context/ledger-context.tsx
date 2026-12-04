@@ -1291,12 +1291,31 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         organizationName: computedOrgName,
       });
 
-      if (apiRes.status === 401 || apiRes.status === 403 || apiRes.status === 409) {
-        const detail =
-          (typeof apiRes.data?.detail === "string" && apiRes.data.detail) ||
-          apiRes.error ||
-          "Authentication rejected by server.";
-        return { success: false, error: detail };
+      const rawDetail = apiRes.data?.detail as unknown;
+      const parsedDetail =
+        typeof rawDetail === "string"
+          ? rawDetail
+          : Array.isArray(rawDetail)
+          ? rawDetail
+              .map((item: { msg?: string }) => item?.msg || "")
+              .filter(Boolean)
+              .join(", ")
+          : null;
+
+      if (apiRes.status && apiRes.status >= 400) {
+        return {
+          success: false,
+          error: parsedDetail || apiRes.error || "Authentication rejected by server.",
+        };
+      }
+
+      if (params.mode === "SIGNUP" && !apiRes.ok) {
+        return {
+          success: false,
+          error:
+            parsedDetail ||
+            "Unable to reach verification engine to verify unique username and register your account. Please retry in a moment.",
+        };
       }
 
       const resolvedRole: UserRole =
