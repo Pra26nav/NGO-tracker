@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLedger, UserRole } from "@/context/ledger-context";
@@ -8,6 +8,9 @@ import {
   validateEmailDomain,
   validateUsernameIdentifier,
   evaluatePasswordStrength,
+  generateRoleUserId,
+  buildProviderAutofill,
+  ImportProviderId,
 } from "@/lib/auth-validation";
 import {
   ShieldCheck,
@@ -25,6 +28,7 @@ import {
   Sparkles,
   Check,
   X,
+  Wand2,
 } from "lucide-react";
 
 type AuthMode = "LOGIN" | "SIGNUP";
@@ -49,7 +53,68 @@ export default function AuthPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
+  // Provider Import / Autofill State (Sign Up)
+  const [activeImportProvider, setActiveImportProvider] = useState<ImportProviderId | null>(null);
+  const [importHandleInput, setImportHandleInput] = useState("");
+  const [importEmailInput, setImportEmailInput] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSuccessNote, setImportSuccessNote] = useState<string | null>(null);
+  const [suggestedUserId, setSuggestedUserId] = useState<string>("USR-DONOR-4092");
+
+  useEffect(() => {
+    setSuggestedUserId(generateRoleUserId(role));
+  }, [role]);
+
   const passwordStrength = evaluatePasswordStrength(password);
+
+  const handleGenerateConsistentId = (targetRole: UserRole = role) => {
+    const generated = generateRoleUserId(targetRole);
+    setUserId(generated);
+    setSuggestedUserId(generateRoleUserId(targetRole));
+    setErrorMessage(null);
+  };
+
+  const handleApplyProviderImport = () => {
+    if (!activeImportProvider) return;
+    setImportError(null);
+    setImportSuccessNote(null);
+    setErrorMessage(null);
+
+    const res = buildProviderAutofill({
+      provider: activeImportProvider,
+      handleOrEmail: importHandleInput,
+      overrideEmail: importEmailInput,
+      role,
+    });
+
+    if (!res.ok || !res.userId || !res.email) {
+      setImportError(res.error || "Could not import details from selected provider.");
+      return;
+    }
+
+    if (ledger.session?.userId && ledger.session.userId.toLowerCase() === res.userId.toLowerCase()) {
+      setImportError("This username is taken. Try some other username");
+      return;
+    }
+
+    setUserId(res.userId);
+    setEmail(res.email);
+    if (res.fullName) setFullName(res.fullName);
+
+    const providerTitle =
+      activeImportProvider === "google"
+        ? "Google"
+        : activeImportProvider === "microsoft"
+        ? "Microsoft"
+        : activeImportProvider === "github"
+        ? "GitHub"
+        : "LinkedIn";
+
+    setImportSuccessNote(`Imported verified ${providerTitle} profile (${res.email}) → ID ${res.userId}. Set a strong password to register.`);
+    setActiveImportProvider(null);
+    setImportHandleInput("");
+    setImportEmailInput("");
+  };
 
   // One-click demo presets
   const handleApplyPreset = (presetRole: UserRole, presetEmail: string, presetUserId: string, presetOrg: string) => {
@@ -180,6 +245,13 @@ export default function AuthPage() {
               onClick={() => {
                 setMode("LOGIN");
                 setErrorMessage(null);
+                setActiveImportProvider(null);
+                setImportError(null);
+                setImportSuccessNote(null);
+                if (!userId && !email) {
+                  setUserId(role === "DONOR" ? "USR-DONOR-8821" : "NGO-VIDARBHA-04");
+                  setEmail(role === "DONOR" ? "donor@blackholeledger.org" : "ops@vidarbhawater.org");
+                }
               }}
               className={`min-h-[44px] py-2 px-3 rounded-lg border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                 mode === "LOGIN"
@@ -196,6 +268,17 @@ export default function AuthPage() {
               onClick={() => {
                 setMode("SIGNUP");
                 setErrorMessage(null);
+                setImportError(null);
+                setImportSuccessNote(null);
+                setSuggestedUserId(generateRoleUserId(role));
+                if (userId === "USR-DONOR-8821" || userId === "NGO-VIDARBHA-04") {
+                  setUserId("");
+                }
+                if (email === "donor@blackholeledger.org" || email === "ops@vidarbhawater.org") {
+                  setEmail("");
+                }
+                setPassword("");
+                setConfirmPassword("");
               }}
               className={`min-h-[44px] py-2 px-3 rounded-lg border-2 transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
                 mode === "SIGNUP"
@@ -208,26 +291,174 @@ export default function AuthPage() {
             </button>
           </div>
 
+          {/* Import / Autofill from Popular Apps (Sign Up) */}
+          {mode === "SIGNUP" && (
+            <div className="p-3 rounded-xl border-2 border-black bg-neutral-50 flex flex-col gap-2.5 font-mono text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase text-black/80">
+                  IMPORT / AUTOFILL FROM:
+                </span>
+                <span className="text-[9px] text-black/50 uppercase">Quick Profile Fill</span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(
+                  [
+                    { id: "google", label: "Google" },
+                    { id: "microsoft", label: "Microsoft" },
+                    { id: "github", label: "GitHub" },
+                    { id: "linkedin", label: "LinkedIn" },
+                  ] as const
+                ).map((provider) => {
+                  const isOpen = activeImportProvider === provider.id;
+                  return (
+                    <button
+                      key={provider.id}
+                      type="button"
+                      onClick={() => {
+                        setImportError(null);
+                        setImportHandleInput("");
+                        setImportEmailInput("");
+                        setActiveImportProvider(isOpen ? null : provider.id);
+                      }}
+                      className={`min-h-[38px] px-2 py-1.5 rounded-lg border-2 font-heading font-black text-[11px] uppercase flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                        isOpen
+                          ? "bg-black text-white border-black shadow-brutal-2xs"
+                          : "bg-white text-black border-black hover:bg-primary/40 shadow-brutal-2xs"
+                      }`}
+                    >
+                      <span>{provider.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {activeImportProvider && (
+                <div className="p-2.5 rounded-lg border-2 border-black bg-white flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase text-black">
+                      Import via{" "}
+                      {activeImportProvider === "google"
+                        ? "Google (@gmail.com)"
+                        : activeImportProvider === "microsoft"
+                        ? "Microsoft (@outlook.com)"
+                        : activeImportProvider === "github"
+                        ? "GitHub Handle / URL"
+                        : "LinkedIn Handle / URL"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveImportProvider(null);
+                        setImportError(null);
+                      }}
+                      className="text-[10px] font-bold text-black/60 hover:text-black uppercase cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10px] font-bold uppercase text-black/70">
+                      {activeImportProvider === "google" || activeImportProvider === "microsoft"
+                        ? "ACCOUNT EMAIL OR USERNAME:"
+                        : "HANDLE OR PROFILE URL:"}
+                    </label>
+                    <input
+                      type="text"
+                      value={importHandleInput}
+                      onChange={(e) => setImportHandleInput(e.target.value)}
+                      placeholder=""
+                      className="input-brutal min-h-[40px] text-xs font-semibold"
+                    />
+                  </div>
+
+                  {(activeImportProvider === "github" || activeImportProvider === "linkedin") && (
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[10px] font-bold uppercase text-black/70">
+                        VERIFIED EMAIL ADDRESS:
+                      </label>
+                      <input
+                        type="email"
+                        value={importEmailInput}
+                        onChange={(e) => setImportEmailInput(e.target.value)}
+                        placeholder=""
+                        className="input-brutal min-h-[40px] text-xs font-semibold"
+                      />
+                    </div>
+                  )}
+
+                  {importError && (
+                    <div className="p-2 rounded border border-red-600 bg-red-50 text-red-950 text-[10px] font-bold">
+                      {importError}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleApplyProviderImport}
+                    className="btn-brutal min-h-[38px] w-full px-3 py-1.5 rounded-lg border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-[11px] uppercase cursor-pointer"
+                  >
+                    Autofill Sign Up Fields
+                  </button>
+                </div>
+              )}
+
+              {importSuccessNote && !activeImportProvider && (
+                <div className="p-2 rounded-lg border border-emerald-600 bg-emerald-50 text-emerald-950 text-[10px] font-bold">
+                  {importSuccessNote}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Form */}
           <form onSubmit={handleSubmit} className="flex flex-col gap-3.5 font-mono text-xs">
             
             {/* Required Input 1: User ID */}
             <div className="flex flex-col gap-1">
-              <label className="text-[11px] font-bold uppercase text-black/80 flex items-center justify-between">
-                <span>USER ID / IDENTIFIER:</span>
-                <span className="text-[10px] text-black/50 font-normal">Required</span>
-              </label>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="text-[11px] font-bold uppercase text-black/80">
+                  USER ID / IDENTIFIER:
+                </label>
+                {mode === "SIGNUP" ? (
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateConsistentId(role)}
+                    className="px-2 py-0.5 rounded border border-black bg-primary/50 hover:bg-primary text-[10px] font-black uppercase flex items-center gap-1 text-black cursor-pointer"
+                  >
+                    <Wand2 className="w-3 h-3" />
+                    <span>Generate / Use ID</span>
+                  </button>
+                ) : (
+                  <span className="text-[10px] text-black/50 font-normal">Required</span>
+                )}
+              </div>
               <div className="relative">
                 <input
                   type="text"
                   required
                   value={userId}
                   onChange={(e) => setUserId(e.target.value)}
-                  placeholder="e.g. USR-DONOR-8821 or NGO-VIDARBHA-04"
+                  placeholder=""
                   className="input-brutal min-h-[44px] pr-8 font-black"
                 />
                 <User className="w-4 h-4 text-black/40 absolute right-3 top-3.5 pointer-events-none" />
               </div>
+              {mode === "SIGNUP" && (
+                <div className="flex items-center justify-between gap-2 text-[10px] text-black/60 flex-wrap">
+                  <span>
+                    Format: {role === "DONOR" ? "USR-DONOR-XXXX" : "USR-NGO-XXXX"} or custom username
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateConsistentId(role)}
+                    className="font-bold underline text-black hover:text-black/70 cursor-pointer"
+                  >
+                    Use {suggestedUserId}
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Required Input 2: Email Address */}
@@ -244,7 +475,7 @@ export default function AuthPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="officer@organization.org"
+                  placeholder=""
                   className="input-brutal min-h-[44px] pr-8 font-semibold"
                 />
                 <Mail className="w-4 h-4 text-black/40 absolute right-3 top-3.5 pointer-events-none" />
@@ -270,7 +501,7 @@ export default function AuthPage() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••••••"
+                  placeholder=""
                   className="input-brutal min-h-[44px] pr-8 font-mono"
                 />
                 <Lock className="w-4 h-4 text-black/40 absolute right-3 top-3.5 pointer-events-none" />
@@ -341,7 +572,7 @@ export default function AuthPage() {
                   required
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="••••••••••••"
+                  placeholder=""
                   className="input-brutal min-h-[44px] font-mono"
                 />
               </div>
@@ -359,7 +590,16 @@ export default function AuthPage() {
                   type="button"
                   onClick={() => {
                     setRole("DONOR");
-                    if (userId.startsWith("NGO-")) setUserId("USR-DONOR-8821");
+                    setSuggestedUserId(generateRoleUserId("DONOR"));
+                    if (mode === "SIGNUP") {
+                      if (userId.startsWith("USR-NGO-")) {
+                        setUserId(userId.replace(/^USR-NGO-/, "USR-DONOR-"));
+                      } else if (userId.startsWith("NGO-")) {
+                        setUserId(userId.replace(/^NGO-/, "USR-DONOR-"));
+                      }
+                    } else if (userId.startsWith("NGO-")) {
+                      setUserId("USR-DONOR-8821");
+                    }
                   }}
                   className={`min-h-[44px] p-3.5 rounded-xl border-2 text-left flex flex-col gap-1 cursor-pointer transition-all w-full ${
                     role === "DONOR"
@@ -387,7 +627,14 @@ export default function AuthPage() {
                   type="button"
                   onClick={() => {
                     setRole("NGO");
-                    if (userId.startsWith("USR-")) setUserId("NGO-VIDARBHA-04");
+                    setSuggestedUserId(generateRoleUserId("NGO"));
+                    if (mode === "SIGNUP") {
+                      if (userId.startsWith("USR-DONOR-")) {
+                        setUserId(userId.replace(/^USR-DONOR-/, "USR-NGO-"));
+                      }
+                    } else if (userId.startsWith("USR-")) {
+                      setUserId("NGO-VIDARBHA-04");
+                    }
                   }}
                   className={`min-h-[44px] p-3.5 rounded-xl border-2 text-left flex flex-col gap-1 cursor-pointer transition-all w-full ${
                     role === "NGO"

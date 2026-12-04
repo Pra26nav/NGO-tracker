@@ -192,3 +192,109 @@ export function evaluatePasswordStrength(password: string): PasswordStrengthResu
     error: isValid ? undefined : `Password requirements not met: ${missingLabels.join(", ")}.`,
   };
 }
+
+export type ImportProviderId = "google" | "microsoft" | "github" | "linkedin";
+
+export function generateRoleUserId(role: "DONOR" | "NGO", seedHandle?: string): string {
+  const prefix = role === "DONOR" ? "USR-DONOR" : "USR-NGO";
+  if (seedHandle) {
+    const cleaned = seedHandle
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 8);
+    if (cleaned.length >= 2) {
+      const rand2 = Math.floor(10 + Math.random() * 90);
+      return `${prefix}-${cleaned}-${rand2}`;
+    }
+  }
+  const digits = Math.floor(1000 + Math.random() * 9000);
+  return `${prefix}-${digits}`;
+}
+
+export function buildProviderAutofill(params: {
+  provider: ImportProviderId;
+  handleOrEmail: string;
+  overrideEmail?: string;
+  role: "DONOR" | "NGO";
+}): {
+  ok: boolean;
+  userId?: string;
+  email?: string;
+  fullName?: string;
+  error?: string;
+} {
+  const rawInput = (params.handleOrEmail || "").trim();
+  const rawOverrideEmail = (params.overrideEmail || "").trim();
+
+  if (!rawInput && !rawOverrideEmail) {
+    return {
+      ok: false,
+      error: "Please enter your account handle or email to import.",
+    };
+  }
+
+  let normalizedHandle = rawInput;
+  if (params.provider === "github") {
+    normalizedHandle = normalizedHandle
+      .replace(/^https?:\/\/(www\.)?github\.com\//i, "")
+      .replace(/^@/, "")
+      .split("/")[0]
+      .trim();
+  } else if (params.provider === "linkedin") {
+    normalizedHandle = normalizedHandle
+      .replace(/^https?:\/\/([a-z]+\.)?linkedin\.com\/in\//i, "")
+      .replace(/^https?:\/\/([a-z]+\.)?linkedin\.com\/company\//i, "")
+      .replace(/^@/, "")
+      .split(/[/?#]/)[0]
+      .trim();
+  } else {
+    normalizedHandle = normalizedHandle.replace(/^@/, "").trim();
+  }
+
+  let resolvedEmail = rawOverrideEmail;
+  let handleForId = normalizedHandle;
+
+  if (normalizedHandle.includes("@")) {
+    resolvedEmail = resolvedEmail || normalizedHandle;
+    handleForId = normalizedHandle.split("@")[0];
+  } else if (!resolvedEmail) {
+    const cleanLocal = handleForId.toLowerCase().replace(/[^a-z0-9._-]/g, "");
+    if (!cleanLocal) {
+      return { ok: false, error: "Could not derive a valid handle from the entered value." };
+    }
+    if (params.provider === "google") {
+      resolvedEmail = `${cleanLocal}@gmail.com`;
+    } else if (params.provider === "microsoft") {
+      resolvedEmail = `${cleanLocal}@outlook.com`;
+    } else {
+      return {
+        ok: false,
+        error: "Please also enter your verified email address (e.g. @gmail.com, @outlook.com, .org, .in).",
+      };
+    }
+  }
+
+  const emailCheck = validateEmailDomain(resolvedEmail);
+  if (!emailCheck.valid) {
+    return { ok: false, error: emailCheck.error };
+  }
+
+  const generatedUserId = generateRoleUserId(params.role, handleForId);
+  const uidCheck = validateUsernameIdentifier(generatedUserId);
+  if (!uidCheck.valid) {
+    return { ok: false, error: uidCheck.error };
+  }
+
+  const cleanDisplayName = handleForId
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
+
+  return {
+    ok: true,
+    userId: generatedUserId,
+    email: resolvedEmail.toLowerCase(),
+    fullName: cleanDisplayName || undefined,
+  };
+}
