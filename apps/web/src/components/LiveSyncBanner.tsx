@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { usePathname } from "next/navigation";
 import { useLedger } from "@/context/ledger-context";
 import { isDemoSafeMode } from "@/lib/demo-safe";
 import { ethToInr } from "@/lib/currency";
@@ -16,6 +17,8 @@ import {
 } from "lucide-react";
 
 export function LiveSyncBanner() {
+  const pathname = usePathname();
+  const isAuthPage = pathname === "/auth" || pathname === "/login";
   const {
     totalDonated,
     vaultBalance,
@@ -35,6 +38,10 @@ export function LiveSyncBanner() {
   useEffect(() => {
     setDemoSafeActive(isDemoSafeMode());
   }, []);
+
+  if (isAuthPage) {
+    return null;
+  }
 
   const handleRetrySync = async () => {
     setIsRetrying(true);

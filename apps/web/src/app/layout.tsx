@@ -4,6 +4,7 @@ import { GlobalNavbar } from "@/components/GlobalNavbar";
 import { LedgerProvider } from "@/context/ledger-context";
 import { Web3Provider } from "@/context/web3-provider";
 import { LiveSyncBanner } from "@/components/LiveSyncBanner";
+import { VoiceAssistant } from "@/components/VoiceAssistant";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -41,6 +42,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <LiveSyncBanner />
               <main className="flex-1 w-full min-w-0">{children}</main>
             </GlobalNavbar>
+            <VoiceAssistant />
           </LedgerProvider>
         </Web3Provider>
       </body>

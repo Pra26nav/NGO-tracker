@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLedger, UserRole } from "@/context/ledger-context";
 import {
@@ -66,6 +65,7 @@ export default function AuthPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [confirmPasteBlockedNote, setConfirmPasteBlockedNote] = useState(false);
+  const [showPasswordGuidance, setShowPasswordGuidance] = useState(false);
 
   useEffect(() => {
     setSuggestedUserId(generateRoleUserId(role));
@@ -129,6 +129,7 @@ export default function AuthPage() {
     setConfirmPassword("DemoSecurePass#2026");
     setFullName(presetRole === "DONOR" ? "Priya Sharma (Verified Donor)" : "Vidarbha Water Resilience Trust Ops");
     setOrganizationName(presetOrg);
+    setShowPasswordGuidance(false);
     setErrorMessage(null);
   };
 
@@ -162,6 +163,7 @@ export default function AuthPage() {
       }
 
       if (!passwordStrength.isValid) {
+        setShowPasswordGuidance(true);
         setErrorMessage(
           passwordStrength.error ||
             "Password must be at least 8 characters and include uppercase, lowercase, number, and special character."
@@ -255,6 +257,7 @@ export default function AuthPage() {
                 setShowPassword(false);
                 setShowConfirmPassword(false);
                 setConfirmPasteBlockedNote(false);
+                setShowPasswordGuidance(false);
                 if (!userId && !email) {
                   setUserId(role === "DONOR" ? "USR-DONOR-8821" : "NGO-VIDARBHA-04");
                   setEmail(role === "DONOR" ? "donor@blackholeledger.org" : "ops@vidarbhawater.org");
@@ -280,6 +283,7 @@ export default function AuthPage() {
                 setShowPassword(false);
                 setShowConfirmPassword(false);
                 setConfirmPasteBlockedNote(false);
+                setShowPasswordGuidance(false);
                 setSuggestedUserId(generateRoleUserId(role));
                 if (userId === "USR-DONOR-8821" || userId === "NGO-VIDARBHA-04") {
                   setUserId("");
@@ -479,7 +483,7 @@ export default function AuthPage() {
               <label className="text-[11px] font-bold uppercase text-black/80 flex items-center justify-between">
                 <span>PASSWORD:</span>
                 <span className="text-[10px] text-black/50 font-normal">
-                  {mode === "SIGNUP" ? "8+ chars, Aa1!" : "Min. 6 chars"}
+                  {mode === "SIGNUP" ? "Required" : "Min. 6 chars"}
                 </span>
               </label>
               <div className="relative">
@@ -487,7 +491,18 @@ export default function AuthPage() {
                   type={showPassword ? "text" : "password"}
                   required
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setPassword(nextVal);
+                    if (showPasswordGuidance && evaluatePasswordStrength(nextVal).isValid) {
+                      setShowPasswordGuidance(false);
+                    }
+                  }}
+                  onBlur={() => {
+                    if (mode === "SIGNUP" && password.length > 0 && !passwordStrength.isValid) {
+                      setShowPasswordGuidance(true);
+                    }
+                  }}
                   onCopy={(e) => e.preventDefault()}
                   onCut={(e) => e.preventDefault()}
                   placeholder=""
@@ -504,8 +519,8 @@ export default function AuthPage() {
                 </button>
               </div>
 
-              {/* Live Password Strength Meter & Rules Checklist on Signup */}
-              {mode === "SIGNUP" && (
+              {/* Password Strength Checklist: shown only after a failed attempt until all 5 rules pass */}
+              {mode === "SIGNUP" && showPasswordGuidance && !passwordStrength.isValid && (
                 <div className="mt-1.5 p-2.5 rounded-xl border-2 border-black bg-neutral-50 flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2 text-[10px] font-bold uppercase">
                     <span className="text-black/70">PASSWORD STRENGTH:</span>
@@ -748,13 +763,6 @@ export default function AuthPage() {
           </div>
 
         </div>
-
-        {/* Security & Purpose-Bound Guarantee Note */}
-        <div className="flex items-center justify-between text-center font-mono text-[10px] text-black/60 px-2">
-          <span>Zero Advance Leakage Guarantee</span>
-          <span>100% Locked Milestone Escrow</span>
-        </div>
-
       </div>
     </div>
   );

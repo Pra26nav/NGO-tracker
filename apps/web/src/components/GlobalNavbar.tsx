@@ -501,8 +501,9 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col w-full max-w-full overflow-x-clip">
-      {/* ── Top Bar Header (Full-Width & Mobile Responsive) ────── */}
-      <header className="sticky top-0 z-40 w-full bg-primary border-b-2 border-black">
+      {/* ── Top Bar Header (Hidden on /auth for Minimal Logo Header) ── */}
+      {!isAuth && (
+        <header className="sticky top-0 z-40 w-full bg-primary border-b-2 border-black">
         <div className="w-full px-4 sm:px-6 lg:px-8 py-2 sm:py-2.5">
           <div className="flex items-center justify-between gap-2 md:gap-4 flex-wrap sm:flex-nowrap w-full">
             
@@ -759,7 +760,8 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
 
           </div>
         </div>
-      </header>
+        </header>
+      )}
 
       {/* ── Main Workspace Architecture: Left Sidebar + Content Area ── */}
       <div className="flex-1 flex w-full">
