@@ -17,7 +17,7 @@ from security import (
     require_donor_role,
     require_ngo_role,
 )
-from db import validate_proof_before_release, mark_proof_released
+from db import validate_proof_before_release, mark_proof_released, get_blocked_tranche, record_fund_flow_transfer
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
@@ -374,11 +374,12 @@ async def release_next_tranche(
     except Exception:
         pass
 
-    # Enforce backend duplicate-invoice, hash-mismatch, and verified proof checks before release
+    # Enforce backend duplicate-invoice, hash-mismatch, blocked-tranche, and verified proof checks before release
     validation = await validate_proof_before_release(
         work_proof_hash=work_proof_hash,
         invoice_no=invoice_no,
         tender_id=tender_id,
+        tranche_id=requested_tranche_id,
         expected_amount_inr=expected_amount_inr,
     )
     if not validation.get("valid"):
@@ -404,6 +405,14 @@ async def release_next_tranche(
         return {"message": "All tranches already released."}
 
     target = TRANCHES[target_idx]
+    eff_tender_id = tender_id if tender_id is not None else verified_proof.get("tenderId") or CAMPAIGN_STATE["id"]
+    blocked_rec = await get_blocked_tranche(eff_tender_id, target["trancheId"])
+    if blocked_rec or target.get("status") in ("BLOCKED", "FROZEN"):
+        reason = (blocked_rec or {}).get("freezeReason") or (blocked_rec or {}).get("blockReason") or "Duplicate/fraud alert active on tranche allocation."
+        raise HTTPException(
+            status_code=409,
+            detail=f"Fund release frozen for Tender #{eff_tender_id}, Tranche #{target['trancheId']}: {reason}",
+        )
     target["status"] = "RELEASED"
     target["releasedAt"] = time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime())
     
@@ -416,6 +425,16 @@ async def release_next_tranche(
     target["txHash"] = tx_hash
 
     await mark_proof_released(str(work_proof_hash), tx_hash, tranche_id=target["trancheId"])
+    await record_fund_flow_transfer(
+        tender_id=int(eff_tender_id),
+        tranche_id=int(target["trancheId"]),
+        amount=float(target.get("amountInr") or (target["amountEth"] * 269280)),
+        flow_bucket="DISBURSED",
+        from_party="Escrow Vault (AVAILABLE)",
+        to_party=f"Vendor Payout ({target.get('recipientVendor', 'Verified Vendor')[:32]})",
+        hash_code=tx_hash,
+        note=f"Donor '{ctx.user_id or 'DONOR'}' authorized milestone tranche release.",
+    )
 
     CAMPAIGN_STATE["totalReleasedEth"] += target["amountEth"]
     CAMPAIGN_STATE["lastTxHash"] = tx_hash

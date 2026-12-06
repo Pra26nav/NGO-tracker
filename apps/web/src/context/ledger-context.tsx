@@ -28,6 +28,13 @@ import {
   clearApiAuthSession,
   anchorProofHashWithBackend,
   releaseTrancheWithBackend,
+  fetchBlockedTranches,
+  blockTrancheWithBackend,
+  fetchTrancheAppeals,
+  fetchFundFlow,
+  submitTrancheAppealWithBackend,
+  resolveTrancheAppealWithBackend,
+  fetchNotifications,
   ApiSyncSnapshot,
 } from "@/lib/api-sync";
 
@@ -126,13 +133,77 @@ export interface TrancheState {
   percentage: number;
   amountInr: number;
   amountUsd: number;
-  status: "COMPLETED_VERIFIED" | "PENDING_VERIFICATION" | "LOCKED" | "RELEASED";
+  status: "COMPLETED_VERIFIED" | "PENDING_VERIFICATION" | "LOCKED" | "RELEASED" | "BLOCKED" | "FROZEN";
   badge: string;
   description: string;
   recipientVendor?: string;
   verifiedNullifier?: string | null;
   releaseTxHash?: string | null;
   releasedAt?: string | null;
+}
+
+export type FundFlowBucket = "AVAILABLE" | "BLOCKED" | "APPEAL_PENDING" | "DISBURSED";
+
+export interface FundFlowTransferRecord {
+  id: string;
+  tenderId: number;
+  trancheId: number;
+  amount: number;
+  flowBucket: FundFlowBucket;
+  fromParty: string;
+  toParty: string;
+  hash?: string;
+  note?: string;
+  timestamp: string;
+}
+
+export interface BlockedTrancheAllocation {
+  key: string;
+  tenderId: number;
+  trancheId: number;
+  status: "BLOCKED" | "FROZEN" | "UNFROZEN" | "APPEAL_PENDING" | "AVAILABLE";
+  flowBucket?: FundFlowBucket;
+  isFrozen: boolean;
+  frozenAmount: number;
+  blockedAmount: number;
+  freezeReason: string;
+  blockReason: string;
+  flaggedHash?: string;
+  attemptedHash?: string;
+  invoiceNo?: string;
+  frozenAt: string;
+  blockedAt: string;
+  appealStatus?: "APPEAL_PENDING" | "PENDING_DONOR_REVIEW" | "APPROVED_UNFROZEN" | "REJECTED_KEEP_FROZEN";
+}
+
+export interface TrancheAppealRecord {
+  id: string;
+  key: string;
+  tenderId: number;
+  trancheId: number;
+  status: "APPEAL_PENDING" | "PENDING_DONOR_REVIEW" | "APPROVED_UNFROZEN" | "REJECTED_KEEP_FROZEN";
+  flowBucket?: FundFlowBucket;
+  reason: string;
+  appealReason?: string;
+  hash?: string;
+  invoiceNo?: string;
+  frozenAmount: number;
+  submittedAt: string;
+  resolvedAt?: string;
+  resolutionNote?: string;
+}
+
+export interface FundBlockedNotification {
+  id: string;
+  type: "FUND_BLOCKED" | "TRANCHE_APPEAL" | "APPEAL_RESOLVED";
+  tenderId: number;
+  trancheId: number;
+  amount: number;
+  hash: string;
+  reason: string;
+  timestamp: string;
+  read: boolean;
+  appealStatus?: "APPEAL_PENDING" | "PENDING_DONOR_REVIEW" | "APPROVED_UNFROZEN" | "REJECTED_KEEP_FROZEN";
 }
 
 export interface TrancheProofRecord {
@@ -732,6 +803,8 @@ export interface LedgerContextValue {
   }) => {
     success: boolean;
     duplicate: boolean;
+    idempotentSameTranche?: boolean;
+    message?: string;
     error?: string;
     alert?: MalpracticeAlert;
     record: TrancheProofRecord;
@@ -752,8 +825,30 @@ export interface LedgerContextValue {
   acknowledgeTrancheRelease: (notificationId: string, tenderId: number, trancheId: number) => {
     success: boolean;
     txHash: string;
+    blocked?: boolean;
+    error?: string;
     notification?: TrancheDonorNotification;
   };
+  blockedTranches: Record<string, BlockedTrancheAllocation>;
+  trancheAppeals: Record<string, TrancheAppealRecord>;
+  fundFlowTransfers: FundFlowTransferRecord[];
+  fundBlockedNotifications: FundBlockedNotification[];
+  getTrancheFlowBucket: (tenderId: number, trancheId: number, defaultReleased?: boolean) => FundFlowBucket;
+  submitTrancheAppeal: (params: {
+    tenderId: number;
+    trancheId: number;
+    reason: string;
+    flaggedHash?: string;
+    invoiceNo?: string;
+    frozenAmount?: number;
+    vendorName?: string;
+  }) => Promise<{ success: boolean; error?: string; appeal?: TrancheAppealRecord }>;
+  resolveTrancheAppeal: (params: {
+    tenderId: number;
+    trancheId: number;
+    decision: "APPROVE" | "REJECT";
+    resolutionNote?: string;
+  }) => Promise<{ success: boolean; decision: "APPROVE" | "REJECT" }>;
   isUserVerified: boolean;
   setIsUserVerified: (verified: boolean) => void;
   toggleUserVerification: () => void;
@@ -1431,7 +1526,43 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   // Live Bank Hash Ledger entries
   const [hashLedgerEntries, setHashLedgerEntries] = useState<HashLedgerEntry[]>(DEFAULT_HASH_LEDGER_ENTRIES);
 
+  // Blocked / Frozen tranche allocations, NGO appeals & token/escrow fund-flow audit transfers
+  const [blockedTranches, setBlockedTranches] = useState<Record<string, BlockedTrancheAllocation>>({});
+  const [trancheAppeals, setTrancheAppeals] = useState<Record<string, TrancheAppealRecord>>({});
+  const [fundFlowTransfers, setFundFlowTransfers] = useState<FundFlowTransferRecord[]>([]);
+  const [fundBlockedNotifications, setFundBlockedNotifications] = useState<FundBlockedNotification[]>([]);
+
+  const recordFlowTransferLocal = useCallback((entry: Omit<FundFlowTransferRecord, "id" | "timestamp">) => {
+    const full: FundFlowTransferRecord = {
+      ...entry,
+      id: `FLOW-${entry.tenderId}-${entry.trancheId}-${Date.now().toString().slice(-4)}`,
+      timestamp: new Date().toISOString(),
+    };
+    setFundFlowTransfers((prev) => {
+      const next = [full, ...prev].slice(0, 50);
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("bhl_fund_flow_transfers", JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+  }, []);
+
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const savedBlocked = localStorage.getItem("bhl_blocked_tranches");
+        if (savedBlocked) setBlockedTranches(JSON.parse(savedBlocked));
+        const savedAppeals = localStorage.getItem("bhl_tranche_appeals");
+        if (savedAppeals) setTrancheAppeals(JSON.parse(savedAppeals));
+        const savedTransfers = localStorage.getItem("bhl_fund_flow_transfers");
+        if (savedTransfers) setFundFlowTransfers(JSON.parse(savedTransfers));
+        const savedFundBlockedNotifs = localStorage.getItem("bhl_fund_blocked_notifs");
+        if (savedFundBlockedNotifs) setFundBlockedNotifications(JSON.parse(savedFundBlockedNotifs));
+      } catch {}
+    }
+
     fetchHashLedger().then((entries) => {
       if (entries && Array.isArray(entries) && entries.length > 0) {
         setHashLedgerEntries((prev) => {
@@ -1439,6 +1570,127 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           const newEntries = entries.filter((e: any) => !existingIds.has(e.id));
           if (newEntries.length === 0) return prev;
           return [...newEntries, ...prev];
+        });
+      }
+    });
+
+    fetchBlockedTranches().then((items) => {
+      if (items && Array.isArray(items) && items.length > 0) {
+        setBlockedTranches((prev) => {
+          const next = { ...prev };
+          items.forEach((b: any) => {
+            if (b && b.tenderId !== undefined && b.trancheId !== undefined && (b.isFrozen === true || b.status === "BLOCKED" || b.status === "FROZEN")) {
+              const key = b.key || `${b.tenderId}-${b.trancheId}`;
+              const amt = Number(b.frozenAmount ?? b.blockedAmount ?? 0);
+              const reason = String(b.freezeReason || b.blockReason || "Duplicate/fraud proof alert active");
+              const when = String(b.frozenAt || b.blockedAt || new Date().toISOString());
+              next[key] = {
+                key,
+                tenderId: Number(b.tenderId),
+                trancheId: Number(b.trancheId),
+                status: b.status === "BLOCKED" ? "BLOCKED" : "FROZEN",
+                isFrozen: true,
+                frozenAmount: amt,
+                blockedAmount: amt,
+                freezeReason: reason,
+                blockReason: reason,
+                flaggedHash: b.flaggedHash || b.attemptedHash,
+                attemptedHash: b.attemptedHash || b.flaggedHash,
+                invoiceNo: b.invoiceNo,
+                frozenAt: when,
+                blockedAt: when,
+                appealStatus: b.appealStatus,
+              };
+            }
+          });
+          return next;
+        });
+      }
+    });
+
+    fetchTrancheAppeals().then((appeals) => {
+      if (appeals && Array.isArray(appeals) && appeals.length > 0) {
+        setTrancheAppeals((prev) => {
+          const next = { ...prev };
+          appeals.forEach((a: any) => {
+            if (a && a.tenderId !== undefined && a.trancheId !== undefined) {
+              const key = a.key || `${a.tenderId}-${a.trancheId}`;
+              next[key] = {
+                id: String(a.id || `APL-${key}`),
+                key,
+                tenderId: Number(a.tenderId),
+                trancheId: Number(a.trancheId),
+                status: a.status || "PENDING_DONOR_REVIEW",
+                reason: String(a.reason || ""),
+                hash: a.hash,
+                invoiceNo: a.invoiceNo,
+                frozenAmount: Number(a.frozenAmount || 0),
+                submittedAt: String(a.submittedAt || new Date().toISOString()),
+                resolvedAt: a.resolvedAt || undefined,
+                resolutionNote: a.resolutionNote || undefined,
+              };
+            }
+          });
+          return next;
+        });
+      }
+    });
+
+    fetchNotifications().then((notifs) => {
+      if (notifs && Array.isArray(notifs) && notifs.length > 0) {
+        const relevantTypes = new Set(["FUND_BLOCKED", "TRANCHE_APPEAL", "APPEAL_RESOLVED"]);
+        const hydratedNotifs: FundBlockedNotification[] = notifs
+          .filter((n: any) => n && (relevantTypes.has(n.type) || relevantTypes.has(n.status)))
+          .map((n: any) => ({
+            id: String(n.id || `FUND-BLK-${n.tenderId}-${n.trancheId}`),
+            type: (n.type === "TRANCHE_APPEAL" || n.type === "APPEAL_RESOLVED" ? n.type : "FUND_BLOCKED") as FundBlockedNotification["type"],
+            tenderId: Number(n.tenderId || 1),
+            trancheId: Number(n.trancheId || 1),
+            amount: Number(n.amount ?? n.claimedAmountInr ?? 0),
+            hash: String(n.hash || n.proofHash || ""),
+            reason: String(n.description || n.title || "Duplicate proof/invoice detected"),
+            timestamp: String(n.timestamp || new Date().toUTCString()),
+            read: Boolean(n.read ?? n.isRead ?? false),
+            appealStatus:
+              n.status === "PENDING_DONOR_REVIEW" || n.status === "APPROVED_UNFROZEN" || n.status === "REJECTED_KEEP_FROZEN"
+                ? n.status
+                : undefined,
+          }));
+        if (hydratedNotifs.length > 0) {
+          setFundBlockedNotifications((prev) => {
+            const seen = new Set(prev.map((p) => p.id));
+            const merged = [...prev];
+            hydratedNotifs.forEach((item) => {
+              if (!seen.has(item.id)) merged.push(item);
+            });
+            return merged;
+          });
+        }
+      }
+    });
+
+    fetchFundFlow().then((flow) => {
+      if (flow && Array.isArray(flow.transfers) && flow.transfers.length > 0) {
+        setFundFlowTransfers((prev) => {
+          const seen = new Set(prev.map((t) => t.id));
+          const merged = [...prev];
+          flow.transfers!.forEach((t: any) => {
+            if (t && t.id && !seen.has(t.id)) {
+              merged.push({
+                id: String(t.id),
+                tenderId: Number(t.tenderId || 1),
+                trancheId: Number(t.trancheId || 1),
+                amount: Number(t.amount || 0),
+                flowBucket: (t.flowBucket || "BLOCKED") as FundFlowBucket,
+                fromParty: String(t.fromParty || "Donor Escrow Vault"),
+                toParty: String(t.toParty || "Blocked Hold Pool"),
+                hash: t.hash ? String(t.hash) : undefined,
+                note: t.note ? String(t.note) : undefined,
+                timestamp: String(t.timestamp || new Date().toISOString()),
+              });
+            }
+          });
+          return merged.slice(0, 50);
         });
       }
     });
@@ -1753,6 +2005,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     setReadNotificationIds((prev) => {
       const allIds = [
         ...trancheNotifications.map((n) => n.id),
+        ...fundBlockedNotifications.map((n) => n.id),
         "notif-malpractice-001",
         "notif-release-t1-001",
         "notif-tender4-t2-alert",
@@ -1765,7 +2018,19 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       }
       return updated;
     });
-  }, [trancheNotifications]);
+    setFundBlockedNotifications((prev) => {
+      const updated = prev.map((n) => {
+        if (!n.read) syncReadNotification(n.id);
+        return { ...n, read: true };
+      });
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("bhl_fund_blocked_notifs", JSON.stringify(updated));
+        } catch {}
+      }
+      return updated;
+    });
+  }, [trancheNotifications, fundBlockedNotifications]);
 
   const markNotificationRead = useCallback((id: string) => {
     setReadNotificationIds((prev) => {
@@ -1777,6 +2042,23 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         } catch {}
       }
       return updated;
+    });
+    setFundBlockedNotifications((prev) => {
+      let changed = false;
+      const updated = prev.map((n) => {
+        if (n.id === id && !n.read) {
+          changed = true;
+          syncReadNotification(id);
+          return { ...n, read: true };
+        }
+        return n;
+      });
+      if (changed && typeof window !== "undefined") {
+        try {
+          localStorage.setItem("bhl_fund_blocked_notifs", JSON.stringify(updated));
+        } catch {}
+      }
+      return changed ? updated : prev;
     });
   }, []);
 
@@ -2535,12 +2817,21 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  // 2. Release Tranche Action
+  // 2. Release Tranche Action (frozen/blocked tranches cannot disburse funds)
   const releaseTranche = useCallback(
     (trancheId: number, amountEth?: number, vendorName?: string) => {
+      const isAnyBlockedForTranche = Object.values(blockedTranches).some(
+        (b) => b.trancheId === trancheId && (b.isFrozen || b.status === "BLOCKED" || b.status === "FROZEN")
+      );
+      if (isAnyBlockedForTranche) {
+        return;
+      }
       setTranches((prev) =>
         prev.map((t) => {
           if (t.trancheId === trancheId) {
+            if (t.status === "BLOCKED" || t.status === "FROZEN") {
+              return t;
+            }
             const releaseAmount = amountEth || t.amountEth;
             setReleasedAmount((r) => {
               const nextRel = Math.min(TOTAL_BUDGET_TARGET_ETH, Number((r + releaseAmount).toFixed(4)));
@@ -2586,6 +2877,16 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
             };
             setHashLedgerEntries((prev) => [hlReleaseEntry, ...prev]);
             syncHashLedgerEntry(hlReleaseEntry);
+            recordFlowTransferLocal({
+              tenderId: 1,
+              trancheId: t.trancheId,
+              amount: Math.round(releaseAmount * 269280),
+              flowBucket: "DISBURSED",
+              fromParty: "Donor -> Escrow Vault (AVAILABLE)",
+              toParty: `NGO/Vendor (${(vendorName || t.recipientVendor || "Verified Vendor").slice(0, 28)})`,
+              hash: releaseTx.txHash,
+              note: "Milestone tranche released after verification gate.",
+            });
 
             return {
               ...t,
@@ -2599,12 +2900,33 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       );
       setTrustScore(99);
     },
-    []
+    [blockedTranches]
   );
 
   // 2b. Acknowledge Tranche Release (Tranche-Scoped Contributing Donor Governance)
   const acknowledgeTrancheRelease = useCallback(
     (notificationId: string, tenderId: number, trancheId: number) => {
+      const blockKey = `${tenderId}-${trancheId}`;
+      const blockedEntry = blockedTranches[blockKey];
+      const targetTrancheState = tranches.find((t) => t.trancheId === trancheId);
+      if (
+        blockedEntry?.isFrozen ||
+        blockedEntry?.status === "FROZEN" ||
+        blockedEntry?.status === "BLOCKED" ||
+        targetTrancheState?.status === "FROZEN" ||
+        targetTrancheState?.status === "BLOCKED"
+      ) {
+        return {
+          success: false,
+          txHash: "",
+          blocked: true,
+          error:
+            blockedEntry?.freezeReason ||
+            blockedEntry?.blockReason ||
+            `Fund release frozen: Tranche #${trancheId} allocation is FROZEN due to duplicate/integrity alert.`,
+        };
+      }
+
       const ackTime = new Date().toUTCString();
       const ackTxHash =
         "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
@@ -2674,7 +2996,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         notification: updatedNotif,
       };
     },
-    [tranches, userProfile.name, releaseTranche]
+    [tranches, userProfile.name, releaseTranche, blockedTranches]
   );
 
   // 3. Freeze Escrow Action (Red-Team Circuit Breaker)
@@ -2759,17 +3081,83 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
       const existingHashMatch = usedProofHashes[normHash];
       const existingBillMatch = normBill ? usedBillReferences[normBill] : undefined;
-      const isDuplicate = Boolean(existingHashMatch || existingBillMatch);
+      const hasMatch = Boolean(existingHashMatch || existingBillMatch);
 
-      if (isDuplicate) {
-        const reusedTender = existingHashMatch?.tenderId ?? existingBillMatch?.tenderId ?? 4;
-        const reusedTranche = existingHashMatch?.trancheId ?? existingBillMatch?.trancheId ?? 1;
-        const originalFile = existingHashMatch?.fileName || "Previously Settled Milestone Invoice/Proof";
-        const originalTime = existingHashMatch?.timestamp || "2024-03-14 10:45:22 UTC";
+      if (hasMatch) {
+        const hashMatchesCurrentScope =
+          !existingHashMatch ||
+          (existingHashMatch.tenderId === params.tenderId &&
+            existingHashMatch.trancheId === params.trancheId);
+        const billMatchesCurrentScope =
+          !existingBillMatch ||
+          (existingBillMatch.tenderId === params.tenderId &&
+            existingBillMatch.trancheId === params.trancheId);
 
-        const reason = existingHashMatch
-          ? `Duplicate SHA-256 Hash (${normHash.slice(0, 10)}...${normHash.slice(-6)}) detected! This exact proof document was previously anchored and disbursed under Tender #${reusedTender}, Tranche #${reusedTranche}.`
-          : `Duplicate Bill / Invoice Reference (${normBill}) detected! This invoice number was already disbursed under Tender #${reusedTender}, Tranche #${reusedTranche}.`;
+        if (hashMatchesCurrentScope && billMatchesCurrentScope) {
+          const existingRecord =
+            trancheProofs.find(
+              (p) =>
+                p.tenderId === params.tenderId &&
+                p.trancheId === params.trancheId &&
+                (p.sha256Hash.toLowerCase() === normHash ||
+                  (normBill && p.billReference?.toUpperCase() === normBill))
+            ) || {
+              id: `PRF-IDEMPOTENT-${Date.now()}`,
+              tenderId: params.tenderId,
+              trancheId: params.trancheId,
+              stageName: params.stageName || `Tranche ${params.trancheId}`,
+              proofType: params.proofType,
+              fileName: existingHashMatch?.fileName || params.fileName,
+              fileSizeBytes: params.fileSizeBytes,
+              sha256Hash: normHash,
+              billReference: normBill,
+              claimedAmountInr: params.claimedAmountInr,
+              claimedAmountEth: params.claimedAmountInr / 269280,
+              vendorName: params.vendorName,
+              timestamp: existingHashMatch?.timestamp || new Date().toUTCString(),
+              status: "VERIFIED" as const,
+              previewUrl: params.previewUrl,
+            };
+
+          setMalpracticeAlert(null);
+
+          // Idempotent backend verification call (200 OK, no duplicate fund disbursement)
+          anchorProofHashWithBackend({
+            hash: normHash,
+            tenderId: params.tenderId,
+            trancheId: params.trancheId,
+            trancheIndex: params.trancheId,
+            vendorName: params.vendorName,
+            invoiceNo: normBill || params.fileName,
+            invoicedAmountInr: params.claimedAmountInr,
+            verdict: "APPROVED",
+            isTampered: false,
+          });
+
+          return {
+            success: true,
+            duplicate: false,
+            idempotentSameTranche: true,
+            message: `Already verified under this tranche — no fault (Tender #${params.tenderId}, Tranche #${params.trancheId}).`,
+            record: existingRecord,
+          };
+        }
+
+        const crossMatch =
+          !hashMatchesCurrentScope && existingHashMatch
+            ? existingHashMatch
+            : existingBillMatch;
+        const reusedTender = crossMatch?.tenderId ?? 4;
+        const reusedTranche = crossMatch?.trancheId ?? 1;
+        const originalFile =
+          (!hashMatchesCurrentScope ? existingHashMatch?.fileName : undefined) ||
+          "Previously Settled Milestone Invoice/Proof";
+        const originalTime = crossMatch?.timestamp || "2024-03-14 10:45:22 UTC";
+
+        const reason =
+          existingHashMatch && !hashMatchesCurrentScope
+            ? `Cross-Tranche Duplicate SHA-256 Hash (${normHash.slice(0, 10)}...${normHash.slice(-6)}) detected! This exact proof document was previously anchored under Tender #${reusedTender}, Tranche #${reusedTranche}.`
+            : `Cross-Tranche Duplicate Bill / Invoice Reference (${normBill}) detected! This invoice number was already anchored under Tender #${reusedTender}, Tranche #${reusedTranche}.`;
 
         const alert: MalpracticeAlert = {
           id: `MALPRACTICE-${Date.now()}`,
@@ -2828,6 +3216,87 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         setHashLedgerEntries((prev) => [hlBlockEntry, ...prev]);
         syncHashLedgerEntry(hlBlockEntry);
 
+        // 1. Automatically mark affected tranche/escrow allocation as BLOCKED/FROZEN & prevent release
+        const blockKey = `${params.tenderId}-${params.trancheId}`;
+        const blockedAtIso = new Date().toISOString();
+        const blockedAllocation: BlockedTrancheAllocation = {
+          key: blockKey,
+          tenderId: params.tenderId,
+          trancheId: params.trancheId,
+          status: "BLOCKED",
+          flowBucket: "BLOCKED",
+          isFrozen: true,
+          frozenAmount: params.claimedAmountInr,
+          blockedAmount: params.claimedAmountInr,
+          freezeReason: reason,
+          blockReason: reason,
+          flaggedHash: normHash,
+          attemptedHash: normHash,
+          invoiceNo: normBill,
+          frozenAt: blockedAtIso,
+          blockedAt: blockedAtIso,
+        };
+        recordFlowTransferLocal({
+          tenderId: params.tenderId,
+          trancheId: params.trancheId,
+          amount: params.claimedAmountInr,
+          flowBucket: "BLOCKED",
+          fromParty: "Donor Escrow Allocation (AVAILABLE)",
+          toParty: "Blocked Hold Pool (FROZEN)",
+          hash: normHash,
+          note: reason,
+        });
+        setBlockedTranches((prev) => {
+          const next = { ...prev, [blockKey]: blockedAllocation };
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.setItem("bhl_blocked_tranches", JSON.stringify(next));
+            } catch {}
+          }
+          return next;
+        });
+        setTranches((prev) =>
+          prev.map((t) =>
+            t.trancheId === params.trancheId
+              ? { ...t, status: "FROZEN", badge: "FROZEN" }
+              : t
+          )
+        );
+        setTrustScore(32);
+
+        // 2. Create donor notification record informing donors that the tranche is automatically frozen and why
+        const blockedNotif: FundBlockedNotification = {
+          id: `FUND-BLK-${params.tenderId}-${params.trancheId}-${Date.now().toString().slice(-4)}`,
+          type: "FUND_BLOCKED",
+          tenderId: params.tenderId,
+          trancheId: params.trancheId,
+          amount: params.claimedAmountInr,
+          hash: normHash,
+          reason,
+          timestamp: new Date().toUTCString(),
+          read: false,
+        };
+        setFundBlockedNotifications((prev) => {
+          const next = [blockedNotif, ...prev];
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.setItem("bhl_fund_blocked_notifs", JSON.stringify(next));
+            } catch {}
+          }
+          return next;
+        });
+
+        // 3. Persist FROZEN tranche allocation + FUND_BLOCKED notification to MongoDB Atlas
+        blockTrancheWithBackend({
+          tenderId: params.tenderId,
+          trancheId: params.trancheId,
+          blockedAmount: params.claimedAmountInr,
+          blockReason: reason,
+          attemptedHash: normHash,
+          invoiceNo: normBill,
+          vendorName: params.vendorName,
+        });
+
         return {
           success: false,
           duplicate: true,
@@ -2883,6 +3352,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       anchorProofHashWithBackend({
         hash: normHash,
         tenderId: params.tenderId,
+        trancheId: params.trancheId,
         trancheIndex: params.trancheId,
         vendorName: params.vendorName,
         invoiceNo: normBill || params.fileName,
@@ -2912,10 +3382,11 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       return {
         success: true,
         duplicate: false,
+        idempotentSameTranche: false,
         record,
       };
     },
-    [usedProofHashes, usedBillReferences]
+    [usedProofHashes, usedBillReferences, trancheProofs]
   );
 
   // 7. Reset to Baseline Seed State
@@ -2941,15 +3412,304 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     setTrancheNotifications(DEFAULT_TRANCHE_NOTIFICATIONS);
     setIsUserVerified(true);
     setReadNotificationIds([]);
+    setBlockedTranches({});
+    setTrancheAppeals({});
+    setFundBlockedNotifications([]);
 
     try {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem("bhl_user_verified");
       localStorage.removeItem("bhl_read_notifications");
+      localStorage.removeItem("bhl_blocked_tranches");
+      localStorage.removeItem("bhl_tranche_appeals");
+      localStorage.removeItem("bhl_fund_blocked_notifs");
     } catch {
       // Ignore
     }
   }, []);
+
+  // 8. NGO "REPORT" Appeal Submission for Frozen Tranche
+  const submitTrancheAppeal = useCallback(
+    async (params: {
+      tenderId: number;
+      trancheId: number;
+      reason: string;
+      flaggedHash?: string;
+      invoiceNo?: string;
+      frozenAmount?: number;
+      vendorName?: string;
+    }) => {
+      const cleanReason = params.reason.trim();
+      if (cleanReason.length < 8) {
+        return {
+          success: false,
+          error: "Please write a formal appeal explanation (at least 8 characters).",
+        };
+      }
+
+      const key = `${params.tenderId}-${params.trancheId}`;
+      const existingFreeze = blockedTranches[key];
+      const effAmount = params.frozenAmount ?? existingFreeze?.frozenAmount ?? existingFreeze?.blockedAmount ?? 0;
+      const effHash = params.flaggedHash || existingFreeze?.flaggedHash || existingFreeze?.attemptedHash || "";
+      const submittedAt = new Date().toISOString();
+
+      const appealRecord: TrancheAppealRecord = {
+        id: `APL-${key}-${Date.now().toString().slice(-4)}`,
+        key,
+        tenderId: params.tenderId,
+        trancheId: params.trancheId,
+        status: "APPEAL_PENDING",
+        flowBucket: "APPEAL_PENDING",
+        reason: cleanReason,
+        appealReason: cleanReason,
+        hash: effHash,
+        invoiceNo: params.invoiceNo || existingFreeze?.invoiceNo,
+        frozenAmount: effAmount,
+        submittedAt,
+      };
+
+      setTrancheAppeals((prev) => {
+        const next = { ...prev, [key]: appealRecord };
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("bhl_tranche_appeals", JSON.stringify(next));
+          } catch {}
+        }
+        return next;
+      });
+
+      setBlockedTranches((prev) => {
+        const curr = prev[key];
+        if (!curr) return prev;
+        const next = {
+          ...prev,
+          [key]: {
+            ...curr,
+            status: "APPEAL_PENDING" as const,
+            flowBucket: "APPEAL_PENDING" as const,
+            appealStatus: "APPEAL_PENDING" as const,
+          },
+        };
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("bhl_blocked_tranches", JSON.stringify(next));
+          } catch {}
+        }
+        return next;
+      });
+
+      recordFlowTransferLocal({
+        tenderId: params.tenderId,
+        trancheId: params.trancheId,
+        amount: effAmount,
+        flowBucket: "APPEAL_PENDING",
+        fromParty: "Blocked Hold Pool",
+        toParty: "Donor Governance Review (APPEAL_PENDING)",
+        hash: effHash,
+        note: cleanReason,
+      });
+
+      setTranches((prev) =>
+        prev.map((t) =>
+          t.trancheId === params.trancheId
+            ? { ...t, badge: "APPEAL SUBMITTED" }
+            : t
+        )
+      );
+
+      const appealNotif: FundBlockedNotification = {
+        id: `APL-NOTIF-${key}-${Date.now().toString().slice(-4)}`,
+        type: "TRANCHE_APPEAL",
+        tenderId: params.tenderId,
+        trancheId: params.trancheId,
+        amount: effAmount,
+        hash: effHash,
+        reason: cleanReason,
+        timestamp: new Date().toUTCString(),
+        read: false,
+        appealStatus: "PENDING_DONOR_REVIEW",
+      };
+      setFundBlockedNotifications((prev) => {
+        const next = [appealNotif, ...prev];
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("bhl_fund_blocked_notifs", JSON.stringify(next));
+          } catch {}
+        }
+        return next;
+      });
+
+      await submitTrancheAppealWithBackend({
+        tenderId: params.tenderId,
+        trancheId: params.trancheId,
+        reason: cleanReason,
+        hash: effHash,
+        invoiceNo: params.invoiceNo || existingFreeze?.invoiceNo,
+        frozenAmount: effAmount,
+        vendorName: params.vendorName,
+      });
+
+      return { success: true, appeal: appealRecord };
+    },
+    [blockedTranches]
+  );
+
+  // 9. Donor Appeal Resolution: Approve & Unfreeze OR Reject & Keep Frozen
+  const resolveTrancheAppeal = useCallback(
+    async (params: {
+      tenderId: number;
+      trancheId: number;
+      decision: "APPROVE" | "REJECT";
+      resolutionNote?: string;
+    }) => {
+      const key = `${params.tenderId}-${params.trancheId}`;
+      const isApprove = params.decision === "APPROVE";
+      const resolvedAt = new Date().toISOString();
+      const nextAppealStatus: TrancheAppealRecord["status"] = isApprove
+        ? "APPROVED_UNFROZEN"
+        : "REJECTED_KEEP_FROZEN";
+
+      setTrancheAppeals((prev) => {
+        const existing = prev[key];
+        const nextRecord: TrancheAppealRecord = {
+          ...(existing || {
+            id: `APL-${key}`,
+            key,
+            tenderId: params.tenderId,
+            trancheId: params.trancheId,
+            reason: "NGO appeal reviewed by donor",
+            frozenAmount: blockedTranches[key]?.frozenAmount || 0,
+            submittedAt: resolvedAt,
+          }),
+          status: nextAppealStatus,
+          resolvedAt,
+          resolutionNote:
+            params.resolutionNote ||
+            (isApprove
+              ? "Donor approved appeal and unfroze tranche allocation."
+              : "Donor rejected appeal — tranche remains frozen."),
+        };
+        const next = { ...prev, [key]: nextRecord };
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("bhl_tranche_appeals", JSON.stringify(next));
+          } catch {}
+        }
+        return next;
+      });
+
+      setBlockedTranches((prev) => {
+        const next = { ...prev };
+        if (isApprove) {
+          delete next[key];
+        } else if (next[key]) {
+          next[key] = {
+            ...next[key],
+            isFrozen: true,
+            status: "BLOCKED",
+            flowBucket: "BLOCKED",
+            appealStatus: "REJECTED_KEEP_FROZEN",
+          };
+        }
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("bhl_blocked_tranches", JSON.stringify(next));
+          } catch {}
+        }
+        return next;
+      });
+
+      const resolvedAmt = blockedTranches[key]?.frozenAmount || trancheAppeals[key]?.frozenAmount || 0;
+      const resolvedHash = blockedTranches[key]?.flaggedHash || trancheAppeals[key]?.hash;
+      recordFlowTransferLocal({
+        tenderId: params.tenderId,
+        trancheId: params.trancheId,
+        amount: resolvedAmt,
+        flowBucket: isApprove ? "AVAILABLE" : "BLOCKED",
+        fromParty: "Donor Governance Review (APPEAL_PENDING)",
+        toParty: isApprove ? "Tranche Allocation (AVAILABLE)" : "Blocked Hold Pool (KEEP BLOCKED)",
+        hash: resolvedHash,
+        note:
+          params.resolutionNote ||
+          (isApprove
+            ? "Donor approved appeal — tranche returned to AVAILABLE."
+            : "Donor kept tranche allocation BLOCKED."),
+      });
+
+      setTranches((prev) =>
+        prev.map((t) => {
+          if (t.trancheId !== params.trancheId) return t;
+          if (isApprove) {
+            return {
+              ...t,
+              status: "PENDING_VERIFICATION",
+              badge: "UNFROZEN · READY",
+            };
+          }
+          return {
+            ...t,
+            status: "FROZEN",
+            badge: "FROZEN",
+          };
+        })
+      );
+
+      if (isApprove) {
+        if (
+          malpracticeAlert &&
+          malpracticeAlert.tenderId === params.tenderId &&
+          malpracticeAlert.trancheId === params.trancheId
+        ) {
+          setMalpracticeAlert(null);
+        }
+        setTrustScore(98);
+      }
+
+      setFundBlockedNotifications((prev) => {
+        const updated = prev.map((n) =>
+          n.tenderId === params.tenderId && n.trancheId === params.trancheId && n.type === "TRANCHE_APPEAL"
+            ? { ...n, appealStatus: nextAppealStatus, read: true }
+            : n
+        );
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("bhl_fund_blocked_notifs", JSON.stringify(updated));
+          } catch {}
+        }
+        return updated;
+      });
+
+      await resolveTrancheAppealWithBackend({
+        tenderId: params.tenderId,
+        trancheId: params.trancheId,
+        decision: params.decision,
+        resolutionNote: params.resolutionNote,
+      });
+
+      return { success: true, decision: params.decision };
+    },
+    [blockedTranches, malpracticeAlert]
+  );
+
+  const getTrancheFlowBucket = useCallback(
+    (tenderId: number, trancheId: number, defaultReleased: boolean = false): FundFlowBucket => {
+      const key = `${tenderId}-${trancheId}`;
+      const appeal = trancheAppeals[key];
+      const blocked = blockedTranches[key];
+      if (appeal && (appeal.status === "APPEAL_PENDING" || appeal.status === "PENDING_DONOR_REVIEW")) {
+        return "APPEAL_PENDING";
+      }
+      if (blocked && (blocked.isFrozen || blocked.status === "BLOCKED" || blocked.status === "FROZEN")) {
+        return "BLOCKED";
+      }
+      const trancheObj = tranches.find((t) => t.trancheId === trancheId);
+      if (defaultReleased || trancheObj?.status === "COMPLETED_VERIFIED" || trancheObj?.status === "RELEASED") {
+        return "DISBURSED";
+      }
+      return "AVAILABLE";
+    },
+    [blockedTranches, trancheAppeals, tranches]
+  );
 
   const clampedDonated = Math.min(totalDonated, TOTAL_BUDGET_TARGET_ETH);
   const totalCommitted = clampedDonated;
@@ -3028,6 +3788,13 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     readNotificationIds,
     markAllNotificationsRead,
     markNotificationRead,
+    blockedTranches,
+    trancheAppeals,
+    fundFlowTransfers,
+    fundBlockedNotifications,
+    getTrancheFlowBucket,
+    submitTrancheAppeal,
+    resolveTrancheAppeal,
     isBankModalOpen,
     setIsBankModalOpen,
     isSettingsModalOpen,

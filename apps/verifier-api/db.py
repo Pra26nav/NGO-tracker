@@ -25,6 +25,9 @@ MEMORY_USER_ACTIVITY: Dict[str, Dict[str, Any]] = {}
 MEMORY_HASH_LEDGER: List[Dict[str, Any]] = []
 MEMORY_NOTIFICATIONS: List[Dict[str, Any]] = []
 MEMORY_PROOF_HASHES: Dict[str, Dict[str, Any]] = {}
+MEMORY_BLOCKED_TRANCHES: Dict[str, Dict[str, Any]] = {}
+MEMORY_TRANCHE_APPEALS: Dict[str, Dict[str, Any]] = {}
+MEMORY_FUND_FLOW_TRANSFERS: List[Dict[str, Any]] = []
 
 
 def hash_password(password: str) -> str:
@@ -368,6 +371,9 @@ async def insert_notification(notification: Dict[str, Any]) -> Dict[str, Any]:
         clean["id"] = f"NOTIF-{int(datetime.now().timestamp() * 1000)}"
     if "timestamp" not in clean or not clean["timestamp"]:
         clean["timestamp"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    is_read = bool(clean.get("read", clean.get("isRead", False)))
+    clean["read"] = is_read
+    clean["isRead"] = is_read
 
     if is_mongo_connected and mongo_db is not None:
         try:
@@ -385,7 +391,7 @@ async def mark_notification_read(notification_id: str) -> bool:
         try:
             res = await mongo_db["notifications"].update_one(
                 {"id": notification_id},
-                {"$set": {"isRead": True}}
+                {"$set": {"isRead": True, "read": True}}
             )
             return res.modified_count > 0
         except Exception as e:
@@ -394,6 +400,7 @@ async def mark_notification_read(notification_id: str) -> bool:
     for n in MEMORY_NOTIFICATIONS:
         if n.get("id") == notification_id:
             n["isRead"] = True
+            n["read"] = True
             return True
     return False
 
@@ -419,8 +426,8 @@ async def find_duplicate_proof(
     semantic_nullifier: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """
-    Detect duplicate proof hashes, reused invoice numbers, or duplicate semantic nullifiers
-    across MongoDB Atlas or the in-memory fallback store.
+    Find an existing proof record matching hash, normalized invoice number,
+    or semantic nullifier across MongoDB Atlas or the in-memory fallback store.
     """
     clean_hash = (hash_code or "").strip().lower()
     clean_inv = (invoice_no or "").strip().upper()
@@ -452,10 +459,42 @@ async def find_duplicate_proof(
     return None
 
 
+def is_same_tender_tranche(
+    existing_proof: Optional[Dict[str, Any]],
+    tender_id: Optional[int],
+    tranche_id: Optional[int],
+) -> bool:
+    """
+    Return True only when the matched proof belongs to the exact same tenderId
+    AND same trancheId/trancheIndex (idempotent re-submission in same tranche).
+    """
+    if not existing_proof or tender_id is None or tranche_id is None:
+        return False
+    existing_tender = existing_proof.get("tenderId")
+    existing_tranche = (
+        existing_proof.get("trancheId")
+        if existing_proof.get("trancheId") is not None
+        else existing_proof.get("trancheIndex")
+    )
+    if existing_tender is None or existing_tranche is None:
+        return False
+    try:
+        return int(existing_tender) == int(tender_id) and int(existing_tranche) == int(tranche_id)
+    except (TypeError, ValueError):
+        return False
+
+
 async def insert_proof_hash(proof: Dict[str, Any], allow_overwrite: bool = False) -> Dict[str, Any]:
     clean = dict(proof)
     h = (clean.get("hash") or "").strip().lower()
     clean["hash"] = h
+    if clean.get("tenderId") is not None:
+        clean["tenderId"] = int(clean["tenderId"])
+    resolved_tranche = clean.get("trancheId") if clean.get("trancheId") is not None else clean.get("trancheIndex")
+    if resolved_tranche is not None:
+        resolved_tranche_int = int(resolved_tranche)
+        clean["trancheId"] = resolved_tranche_int
+        clean["trancheIndex"] = resolved_tranche_int
     inv_norm = (clean.get("invoiceNo") or "").strip().upper()
     if inv_norm:
         clean["invoiceNoNormalized"] = inv_norm
@@ -507,20 +546,452 @@ async def mark_proof_released(hash_code: str, release_tx_hash: str, tranche_id: 
         MEMORY_PROOF_HASHES[clean_hash].update(updates)
 
 
+# ── BLOCKED / FROZEN TRANCHES & APPEAL COLLECTION ────────────────
+async def block_tranche_allocation(
+    tender_id: int,
+    tranche_id: int,
+    blocked_amount: float,
+    block_reason: str,
+    attempted_hash: Optional[str] = None,
+    invoice_no: Optional[str] = None,
+    triggered_by: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Automatically mark an affected tranche/escrow allocation as FROZEN
+    in MongoDB Atlas (`blocked_tranches`) with memory fallback whenever
+    a duplicate/integrity alert triggers.
+    """
+    key = f"{int(tender_id)}-{int(tranche_id)}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    norm_hash = (attempted_hash or "").strip().lower() or None
+    norm_inv = (invoice_no or "").strip().upper() or None
+    amt = float(blocked_amount or 0)
+    doc = {
+        "key": key,
+        "tenderId": int(tender_id),
+        "trancheId": int(tranche_id),
+        "status": "BLOCKED",
+        "flowBucket": "BLOCKED",
+        "isFrozen": True,
+        "frozenAmount": amt,
+        "blockedAmount": amt,
+        "freezeReason": block_reason,
+        "blockReason": block_reason,
+        "flaggedHash": norm_hash,
+        "attemptedHash": norm_hash,
+        "invoiceNo": norm_inv,
+        "triggeredBy": triggered_by,
+        "frozenAt": now_iso,
+        "blockedAt": now_iso,
+        "updatedAt": now_iso,
+    }
+
+    if is_mongo_connected and mongo_db is not None:
+        try:
+            await mongo_db["blocked_tranches"].update_one(
+                {"key": key},
+                {"$set": doc},
+                upsert=True,
+            )
+            saved = await mongo_db["blocked_tranches"].find_one({"key": key})
+            await record_fund_flow_transfer(
+                tender_id=tender_id,
+                tranche_id=tranche_id,
+                amount=amt,
+                flow_bucket="BLOCKED",
+                from_party="Donor Escrow Allocation (AVAILABLE)",
+                to_party="Blocked Hold Pool (FROZEN)",
+                hash_code=norm_hash,
+                note=block_reason,
+            )
+            return sanitize_doc(saved) or doc
+        except Exception as e:
+            print(f"[MongoDB] block_tranche_allocation error: {e}")
+
+    MEMORY_BLOCKED_TRANCHES[key] = dict(doc)
+    await record_fund_flow_transfer(
+        tender_id=tender_id,
+        tranche_id=tranche_id,
+        amount=amt,
+        flow_bucket="BLOCKED",
+        from_party="Donor Escrow Allocation (AVAILABLE)",
+        to_party="Blocked Hold Pool (FROZEN)",
+        hash_code=norm_hash,
+        note=block_reason,
+    )
+    return doc
+
+
+def _is_frozen_doc(doc: Optional[Dict[str, Any]]) -> bool:
+    if not doc:
+        return False
+    if doc.get("isFrozen") is True:
+        return True
+    if str(doc.get("flowBucket", "")).upper() in ("BLOCKED", "APPEAL_PENDING"):
+        return True
+    return str(doc.get("status", "")).upper() in ("BLOCKED", "FROZEN", "APPEAL_PENDING", "APPEAL_SUBMITTED")
+
+
+async def get_blocked_tranches(tender_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    query: Dict[str, Any] = {
+        "$or": [
+            {"isFrozen": True},
+            {"status": {"$in": ["BLOCKED", "FROZEN", "APPEAL_SUBMITTED"]}},
+        ]
+    }
+    if tender_id is not None:
+        query["tenderId"] = int(tender_id)
+
+    if is_mongo_connected and mongo_db is not None:
+        try:
+            cursor = mongo_db["blocked_tranches"].find(query).sort("_id", -1)
+            results: List[Dict[str, Any]] = []
+            async for doc in cursor:
+                cleaned = sanitize_doc(doc)
+                if cleaned and _is_frozen_doc(cleaned):
+                    results.append(cleaned)
+            return results
+        except Exception as e:
+            print(f"[MongoDB] get_blocked_tranches error: {e}")
+
+    values = [dict(v) for v in MEMORY_BLOCKED_TRANCHES.values() if _is_frozen_doc(v)]
+    if tender_id is not None:
+        values = [v for v in values if int(v.get("tenderId", -1)) == int(tender_id)]
+    return values
+
+
+async def get_blocked_tranche(tender_id: Optional[int], tranche_id: Optional[int]) -> Optional[Dict[str, Any]]:
+    if tender_id is None or tranche_id is None:
+        return None
+    key = f"{int(tender_id)}-{int(tranche_id)}"
+
+    if is_mongo_connected and mongo_db is not None:
+        try:
+            doc = await mongo_db["blocked_tranches"].find_one({"key": key})
+            if doc and _is_frozen_doc(doc):
+                return sanitize_doc(doc)
+        except Exception as e:
+            print(f"[MongoDB] get_blocked_tranche error: {e}")
+
+    rec = MEMORY_BLOCKED_TRANCHES.get(key)
+    if rec and _is_frozen_doc(rec):
+        return dict(rec)
+    return None
+
+
+async def submit_tranche_appeal(
+    tender_id: int,
+    tranche_id: int,
+    reason: str,
+    submitted_by: Optional[str] = None,
+    flagged_hash: Optional[str] = None,
+    invoice_no: Optional[str] = None,
+    frozen_amount: Optional[float] = None,
+) -> Dict[str, Any]:
+    """
+    Save an NGO appeal application requesting unfreeze/release of a frozen tranche.
+    Keeps isFrozen=True until approved by a donor.
+    """
+    key = f"{int(tender_id)}-{int(tranche_id)}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    existing_freeze = await get_blocked_tranche(tender_id, tranche_id)
+    eff_amount = float(
+        frozen_amount
+        if frozen_amount is not None
+        else (existing_freeze or {}).get("frozenAmount") or (existing_freeze or {}).get("blockedAmount") or 0
+    )
+    eff_hash = (
+        (flagged_hash or "").strip().lower()
+        or (existing_freeze or {}).get("flaggedHash")
+        or (existing_freeze or {}).get("attemptedHash")
+        or None
+    )
+    eff_inv = (invoice_no or "").strip().upper() or (existing_freeze or {}).get("invoiceNo") or None
+
+    appeal_doc = {
+        "id": f"APL-{int(tender_id)}-{int(tranche_id)}-{int(datetime.now(timezone.utc).timestamp() * 1000)}",
+        "key": key,
+        "tenderId": int(tender_id),
+        "trancheId": int(tranche_id),
+        "status": "APPEAL_PENDING",
+        "flowBucket": "APPEAL_PENDING",
+        "reason": reason.strip(),
+        "appealReason": reason.strip(),
+        "hash": eff_hash,
+        "invoiceNo": eff_inv,
+        "frozenAmount": eff_amount,
+        "submittedBy": submitted_by,
+        "submittedAt": now_iso,
+        "resolvedAt": None,
+        "resolvedBy": None,
+        "resolutionNote": None,
+    }
+
+    freeze_updates = {
+        "status": "APPEAL_PENDING",
+        "flowBucket": "APPEAL_PENDING",
+        "appealStatus": "APPEAL_PENDING",
+        "badge": "APPEAL SUBMITTED",
+        "appealReason": reason.strip(),
+        "appealSubmittedAt": now_iso,
+        "updatedAt": now_iso,
+    }
+
+    if is_mongo_connected and mongo_db is not None:
+        try:
+            await mongo_db["tranche_appeals"].update_one(
+                {"key": key},
+                {"$set": appeal_doc},
+                upsert=True,
+            )
+            await mongo_db["blocked_tranches"].update_one(
+                {"key": key},
+                {"$set": freeze_updates},
+            )
+            saved = await mongo_db["tranche_appeals"].find_one({"key": key})
+            await record_fund_flow_transfer(
+                tender_id=tender_id,
+                tranche_id=tranche_id,
+                amount=eff_amount,
+                flow_bucket="APPEAL_PENDING",
+                from_party="Blocked Hold Pool (NGO Appeal)",
+                to_party="Donor Governance Review (APPEAL_PENDING)",
+                hash_code=eff_hash,
+                note=reason.strip(),
+            )
+            return sanitize_doc(saved) or appeal_doc
+        except Exception as e:
+            print(f"[MongoDB] submit_tranche_appeal error: {e}")
+
+    MEMORY_TRANCHE_APPEALS[key] = dict(appeal_doc)
+    if key in MEMORY_BLOCKED_TRANCHES:
+        MEMORY_BLOCKED_TRANCHES[key].update(freeze_updates)
+    await record_fund_flow_transfer(
+        tender_id=tender_id,
+        tranche_id=tranche_id,
+        amount=eff_amount,
+        flow_bucket="APPEAL_PENDING",
+        from_party="Blocked Hold Pool (NGO Appeal)",
+        to_party="Donor Governance Review (APPEAL_PENDING)",
+        hash_code=eff_hash,
+        note=reason.strip(),
+    )
+    return appeal_doc
+
+
+async def get_tranche_appeals(tender_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    query: Dict[str, Any] = {}
+    if tender_id is not None:
+        query["tenderId"] = int(tender_id)
+
+    if is_mongo_connected and mongo_db is not None:
+        try:
+            cursor = mongo_db["tranche_appeals"].find(query).sort("_id", -1)
+            results: List[Dict[str, Any]] = []
+            async for doc in cursor:
+                cleaned = sanitize_doc(doc)
+                if cleaned:
+                    results.append(cleaned)
+            return results
+        except Exception as e:
+            print(f"[MongoDB] get_tranche_appeals error: {e}")
+
+    values = [dict(v) for v in MEMORY_TRANCHE_APPEALS.values()]
+    if tender_id is not None:
+        values = [v for v in values if int(v.get("tenderId", -1)) == int(tender_id)]
+    return values
+
+
+async def resolve_tranche_appeal(
+    tender_id: int,
+    tranche_id: int,
+    decision: str,
+    resolved_by: Optional[str] = None,
+    resolution_note: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Donor decision on an NGO appeal:
+    - APPROVE: marks appeal APPROVED_UNFROZEN and unfreezes tranche (isFrozen=False, status=UNFROZEN)
+    - REJECT: marks appeal REJECTED_KEEP_FROZEN and keeps tranche frozen (isFrozen=True, status=FROZEN)
+    """
+    key = f"{int(tender_id)}-{int(tranche_id)}"
+    now_iso = datetime.now(timezone.utc).isoformat()
+    norm_decision = decision.strip().upper()
+    is_approve = norm_decision in ("APPROVE", "APPROVED", "UNFREEZE")
+
+    appeal_status = "APPROVED_UNFROZEN" if is_approve else "REJECTED_KEEP_FROZEN"
+    appeal_updates = {
+        "status": appeal_status,
+        "resolvedAt": now_iso,
+        "resolvedBy": resolved_by,
+        "resolutionNote": (resolution_note or "").strip() or (
+            "Donor approved appeal and unfroze tranche."
+            if is_approve
+            else "Donor rejected appeal — tranche remains frozen."
+        ),
+    }
+
+    freeze_updates = (
+        {
+            "isFrozen": False,
+            "status": "AVAILABLE",
+            "flowBucket": "AVAILABLE",
+            "badge": "AVAILABLE",
+            "appealStatus": appeal_status,
+            "unfrozenAt": now_iso,
+            "unfrozenBy": resolved_by,
+            "updatedAt": now_iso,
+        }
+        if is_approve
+        else {
+            "isFrozen": True,
+            "status": "BLOCKED",
+            "flowBucket": "BLOCKED",
+            "badge": "BLOCKED",
+            "appealStatus": appeal_status,
+            "updatedAt": now_iso,
+        }
+    )
+
+    updated_appeal: Optional[Dict[str, Any]] = None
+    updated_freeze: Optional[Dict[str, Any]] = None
+
+    if is_mongo_connected and mongo_db is not None:
+        try:
+            await mongo_db["tranche_appeals"].update_one(
+                {"key": key},
+                {"$set": appeal_updates},
+                upsert=True,
+            )
+            await mongo_db["blocked_tranches"].update_one(
+                {"key": key},
+                {"$set": freeze_updates},
+            )
+            updated_appeal = sanitize_doc(await mongo_db["tranche_appeals"].find_one({"key": key}))
+            updated_freeze = sanitize_doc(await mongo_db["blocked_tranches"].find_one({"key": key}))
+        except Exception as e:
+            print(f"[MongoDB] resolve_tranche_appeal error: {e}")
+
+    if key in MEMORY_TRANCHE_APPEALS:
+        MEMORY_TRANCHE_APPEALS[key].update(appeal_updates)
+        updated_appeal = updated_appeal or dict(MEMORY_TRANCHE_APPEALS[key])
+    elif updated_appeal is None:
+        MEMORY_TRANCHE_APPEALS[key] = {
+            "key": key,
+            "tenderId": int(tender_id),
+            "trancheId": int(tranche_id),
+            **appeal_updates,
+        }
+        updated_appeal = dict(MEMORY_TRANCHE_APPEALS[key])
+
+    if key in MEMORY_BLOCKED_TRANCHES:
+        MEMORY_BLOCKED_TRANCHES[key].update(freeze_updates)
+        updated_freeze = updated_freeze or dict(MEMORY_BLOCKED_TRANCHES[key])
+
+    amt = float((updated_appeal or {}).get("frozenAmount") or (updated_freeze or {}).get("frozenAmount") or 0)
+    h_code = (updated_appeal or {}).get("hash") or (updated_freeze or {}).get("flaggedHash")
+    await record_fund_flow_transfer(
+        tender_id=tender_id,
+        tranche_id=tranche_id,
+        amount=amt,
+        flow_bucket="AVAILABLE" if is_approve else "BLOCKED",
+        from_party="Blocked Hold Pool (APPEAL_PENDING)",
+        to_party="Tranche Allocation (AVAILABLE)" if is_approve else "Blocked Hold Pool (KEEP BLOCKED)",
+        hash_code=h_code,
+        note=appeal_updates["resolutionNote"],
+    )
+
+    return {
+        "decision": "APPROVE" if is_approve else "REJECT",
+        "appeal": updated_appeal,
+        "trancheFreeze": updated_freeze or {"key": key, "tenderId": int(tender_id), "trancheId": int(tranche_id), **freeze_updates},
+    }
+
+
+async def record_fund_flow_transfer(
+    tender_id: int,
+    tranche_id: int,
+    amount: float,
+    flow_bucket: str,
+    from_party: str,
+    to_party: str,
+    hash_code: Optional[str] = None,
+    note: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Record a token/escrow fund-flow transition across AVAILABLE, BLOCKED, APPEAL_PENDING, or DISBURSED."""
+    entry = {
+        "id": f"FLOW-{int(tender_id)}-{int(tranche_id)}-{int(datetime.now(timezone.utc).timestamp() * 1000)}",
+        "tenderId": int(tender_id),
+        "trancheId": int(tranche_id),
+        "amount": float(amount or 0),
+        "flowBucket": flow_bucket,
+        "fromParty": from_party,
+        "toParty": to_party,
+        "hash": (hash_code or "").strip().lower() or None,
+        "note": note,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    if is_mongo_connected and mongo_db is not None:
+        try:
+            await mongo_db["fund_flow_transfers"].insert_one(dict(entry))
+            return entry
+        except Exception as e:
+            print(f"[MongoDB] record_fund_flow_transfer error: {e}")
+
+    MEMORY_FUND_FLOW_TRANSFERS.insert(0, entry)
+    return entry
+
+
+async def get_fund_flow_transfers(tender_id: Optional[int] = None, limit: int = 50) -> List[Dict[str, Any]]:
+    query: Dict[str, Any] = {}
+    if tender_id is not None:
+        query["tenderId"] = int(tender_id)
+    if is_mongo_connected and mongo_db is not None:
+        try:
+            cursor = mongo_db["fund_flow_transfers"].find(query).sort("_id", -1).limit(limit)
+            res: List[Dict[str, Any]] = []
+            async for doc in cursor:
+                cleaned = sanitize_doc(doc)
+                if cleaned:
+                    res.append(cleaned)
+            return res
+        except Exception as e:
+            print(f"[MongoDB] get_fund_flow_transfers error: {e}")
+
+    items = list(MEMORY_FUND_FLOW_TRANSFERS)
+    if tender_id is not None:
+        items = [x for x in items if int(x.get("tenderId", -1)) == int(tender_id)]
+    return items[:limit]
+
+
 async def validate_proof_before_release(
     work_proof_hash: Optional[str],
     invoice_no: Optional[str] = None,
     tender_id: Optional[int] = None,
+    tranche_id: Optional[int] = None,
     expected_amount_inr: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Backend security gate executed before releasing tranche funds:
+    - Rejects releases on any BLOCKED tranche/escrow allocation (409)
     - Requires a verified proof hash stored in proof_hashes
     - Rejects unverified / missing proof hashes (400)
     - Rejects hash mismatches against stored invoice/tender/amount (409)
     - Rejects already-released / duplicate invoices or proof hashes (409)
     - Rejects tampered proofs (422)
     """
+    if tender_id is not None and tranche_id is not None:
+        blocked = await get_blocked_tranche(tender_id, tranche_id)
+        if blocked:
+            return {
+                "valid": False,
+                "status_code": 409,
+                "reason": (
+                    f"Fund release blocked for Tender #{tender_id}, Tranche #{tranche_id} "
+                    f"(₹{float(blocked.get('blockedAmount', 0)):,.0f} held): {blocked.get('blockReason')}"
+                ),
+            }
+
     clean_hash = (work_proof_hash or "").strip().lower()
     if not clean_hash or not clean_hash.startswith("0x") or len(clean_hash) < 18:
         return {
@@ -536,6 +1007,24 @@ async def validate_proof_before_release(
             "status_code": 409,
             "reason": "Hash mismatch / unverified proof: workProofHash does not match any backend-verified proof record.",
         }
+
+    eff_tender = tender_id if tender_id is not None else stored.get("tenderId")
+    eff_tranche = (
+        tranche_id
+        if tranche_id is not None
+        else (stored.get("trancheId") if stored.get("trancheId") is not None else stored.get("trancheIndex"))
+    )
+    if eff_tender is not None and eff_tranche is not None:
+        blocked = await get_blocked_tranche(eff_tender, eff_tranche)
+        if blocked:
+            return {
+                "valid": False,
+                "status_code": 409,
+                "reason": (
+                    f"Fund release blocked for Tender #{eff_tender}, Tranche #{eff_tranche} "
+                    f"(₹{float(blocked.get('blockedAmount', 0)):,.0f} held): {blocked.get('blockReason')}"
+                ),
+            }
 
     if stored.get("isTampered") or stored.get("verdict") != "APPROVED":
         return {

@@ -437,6 +437,7 @@ export async function syncLogin(params: {
 export async function anchorProofHashWithBackend(proof: {
   hash: string;
   tenderId?: number;
+  trancheId?: number;
   trancheIndex?: number;
   vendorName?: string;
   invoiceNo?: string;
@@ -558,6 +559,91 @@ export async function syncReadNotification(notificationId: string) {
     `/api/notifications/${encodeURIComponent(notificationId)}/read`,
     {
       method: "PUT",
+    },
+    { isWrite: true }
+  );
+}
+
+export async function fetchBlockedTranches(tenderId?: number) {
+  const query = tenderId !== undefined ? `?tenderId=${encodeURIComponent(tenderId)}` : "";
+  const res = await verifierFetch<{ success: boolean; blockedTranches?: any[] }>(
+    `/api/tranches/blocked${query}`
+  );
+  return res.ok ? res.data?.blockedTranches || null : null;
+}
+
+export async function blockTrancheWithBackend(payload: {
+  tenderId: number;
+  trancheId: number;
+  blockedAmount: number;
+  blockReason: string;
+  attemptedHash?: string;
+  invoiceNo?: string;
+  vendorName?: string;
+}) {
+  return verifierFetch<{ success: boolean; blockedTranche?: any; notification?: any }>(
+    "/api/tranches/block",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    { isWrite: true }
+  );
+}
+
+export async function fetchTrancheAppeals(tenderId?: number) {
+  const query = tenderId !== undefined ? `?tenderId=${encodeURIComponent(tenderId)}` : "";
+  const res = await verifierFetch<{ success: boolean; appeals?: any[] }>(
+    `/api/tranches/appeals${query}`
+  );
+  return res.ok ? res.data?.appeals || null : null;
+}
+
+export async function fetchFundFlow(tenderId?: number) {
+  const query = tenderId !== undefined ? `?tenderId=${encodeURIComponent(tenderId)}` : "";
+  const res = await verifierFetch<{
+    success: boolean;
+    blockedTranches?: any[];
+    appeals?: any[];
+    transfers?: any[];
+  }>(`/api/tranches/fund-flow${query}`);
+  return res.ok ? res.data || null : null;
+}
+
+export async function submitTrancheAppealWithBackend(payload: {
+  tenderId: number;
+  trancheId: number;
+  reason: string;
+  appealReason?: string;
+  hash?: string;
+  invoiceNo?: string;
+  frozenAmount?: number;
+  vendorName?: string;
+}) {
+  return verifierFetch<{ success: boolean; appeal?: any; notification?: any }>(
+    "/api/tranches/appeal",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        ...payload,
+        appealReason: payload.appealReason || payload.reason,
+      }),
+    },
+    { isWrite: true }
+  );
+}
+
+export async function resolveTrancheAppealWithBackend(payload: {
+  tenderId: number;
+  trancheId: number;
+  decision: "APPROVE" | "REJECT";
+  resolutionNote?: string;
+}) {
+  return verifierFetch<{ success: boolean; decision?: string; appeal?: any; trancheFreeze?: any; notification?: any }>(
+    "/api/tranches/appeal/resolve",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
     },
     { isWrite: true }
   );

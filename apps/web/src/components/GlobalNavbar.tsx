@@ -95,7 +95,7 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
   const notifications = useMemo(() => {
     const list: {
       id: string;
-      type: "WORK_PROOF" | "MALPRACTICE" | "RELEASE" | "DONATION";
+      type: "WORK_PROOF" | "MALPRACTICE" | "RELEASE" | "DONATION" | "APPEAL";
       title: string;
       description: string;
       timestamp: string;
@@ -104,6 +104,9 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
       amountInr?: number;
       actionUrl?: string;
       isUnread: boolean;
+      tenderId?: number;
+      trancheId?: number;
+      appealStatus?: string;
     }[] = [];
 
     // 1. Tranche donor work-proof notifications
@@ -125,16 +128,85 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
       });
     });
 
-    // 2. Malpractice alert if active
-    if (ledger.malpracticeAlert) {
+    // 2. Persisted FUND_BLOCKED, TRANCHE_APPEAL & APPEAL_RESOLVED notifications (MongoDB Atlas / local)
+    ledger.fundBlockedNotifications.forEach((n) => {
+      const liveAppeal = ledger.trancheAppeals?.[`${n.tenderId}-${n.trancheId}`];
+      const effAppealStatus = liveAppeal?.status || n.appealStatus;
+      if (n.type === "TRANCHE_APPEAL") {
+        list.push({
+          id: n.id,
+          type: "APPEAL",
+          title: `📩 NGO Appeal Submitted: Tranche #${n.trancheId} (${formatInr(n.amount)})`,
+          description: `Appeal Reason: "${n.reason}"`,
+          timestamp: n.timestamp || "Just now",
+          trancheTag: `Tender #${n.tenderId} · Tranche #${n.trancheId} · ${
+            effAppealStatus === "APPROVED_UNFROZEN"
+              ? "UNFROZEN"
+              : effAppealStatus === "REJECTED_KEEP_FROZEN"
+              ? "REJECTED (FROZEN)"
+              : "APPEAL SUBMITTED"
+          }`,
+          hash: n.hash,
+          amountInr: n.amount,
+          actionUrl: "/projects",
+          isUnread: !n.read && !ledger.readNotificationIds.includes(n.id),
+          tenderId: n.tenderId,
+          trancheId: n.trancheId,
+          appealStatus: effAppealStatus,
+        });
+      } else if (n.type === "APPEAL_RESOLVED") {
+        list.push({
+          id: n.id,
+          type: effAppealStatus === "APPROVED_UNFROZEN" ? "RELEASE" : "MALPRACTICE",
+          title:
+            effAppealStatus === "APPROVED_UNFROZEN"
+              ? `✅ Tranche #${n.trancheId} Unfrozen by Donor`
+              : `❄️ Tranche #${n.trancheId} Remains Frozen`,
+          description: n.reason,
+          timestamp: n.timestamp || "Just now",
+          trancheTag: `Tender #${n.tenderId} · Tranche #${n.trancheId}`,
+          hash: n.hash,
+          amountInr: n.amount,
+          actionUrl: "/projects",
+          isUnread: !n.read && !ledger.readNotificationIds.includes(n.id),
+        });
+      } else {
+        list.push({
+          id: n.id,
+          type: "MALPRACTICE",
+          title: `❄️ TRANCHE FROZEN: Tranche #${n.trancheId} Frozen (${formatInr(n.amount)})`,
+          description: n.reason,
+          timestamp: n.timestamp || "Just now",
+          trancheTag: `Tender #${n.tenderId} · Tranche #${n.trancheId} · FROZEN`,
+          hash: n.hash,
+          amountInr: n.amount,
+          actionUrl: "/projects",
+          isUnread: !n.read && !ledger.readNotificationIds.includes(n.id),
+          tenderId: n.tenderId,
+          trancheId: n.trancheId,
+        });
+      }
+    });
+
+    // 2b. Active in-session malpractice alert (if not already represented by FUND_BLOCKED)
+    if (
+      ledger.malpracticeAlert &&
+      !ledger.fundBlockedNotifications.some(
+        (fn) =>
+          fn.tenderId === ledger.malpracticeAlert?.tenderId &&
+          fn.trancheId === ledger.malpracticeAlert?.trancheId &&
+          fn.hash === ledger.malpracticeAlert?.attemptedHash
+      )
+    ) {
       list.push({
         id: ledger.malpracticeAlert.id || "notif-malpractice-001",
         type: "MALPRACTICE",
-        title: "🚨 Duplicate Bill & Proof Hash Intercepted",
+        title: `🚨 FUND_BLOCKED: Tranche #${ledger.malpracticeAlert.trancheId} (${formatInr(ledger.malpracticeAlert.claimedAmountInr)})`,
         description: ledger.malpracticeAlert.reason,
         timestamp: ledger.malpracticeAlert.blockedTimestamp || "Just now",
         trancheTag: `Tender #${ledger.malpracticeAlert.tenderId} · Tranche #${ledger.malpracticeAlert.trancheId}`,
         hash: ledger.malpracticeAlert.attemptedHash,
+        amountInr: ledger.malpracticeAlert.claimedAmountInr,
         actionUrl: "/projects",
         isUnread: !ledger.readNotificationIds.includes(ledger.malpracticeAlert.id || "notif-malpractice-001"),
       });
@@ -167,6 +239,8 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
     return list;
   }, [
     ledger.trancheNotifications,
+    ledger.fundBlockedNotifications,
+    ledger.trancheAppeals,
     ledger.malpracticeAlert,
     ledger.hashLedgerEntries,
     ledger.readNotificationIds,
@@ -700,13 +774,17 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
                                     className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded border border-black uppercase ${
                                       item.type === "MALPRACTICE"
                                         ? "bg-red-600 text-white"
+                                        : item.type === "APPEAL"
+                                        ? "bg-amber-300 text-black"
                                         : item.type === "WORK_PROOF"
                                         ? "bg-primary text-black"
                                         : "bg-emerald-200 text-emerald-950"
                                     }`}
                                   >
                                     {item.type === "MALPRACTICE"
-                                      ? "BLOCKED"
+                                      ? "FROZEN"
+                                      : item.type === "APPEAL"
+                                      ? "APPEAL"
                                       : item.type === "WORK_PROOF"
                                       ? "ACTION REQ"
                                       : "RELEASED"}
@@ -733,6 +811,43 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
                                   ₹{item.amountInr.toLocaleString("en-IN")}
                                 </div>
                               )}
+                              {item.type === "APPEAL" &&
+                                ledger.isDonorView &&
+                                (item.appealStatus === "APPEAL_PENDING" || item.appealStatus === "PENDING_DONOR_REVIEW") &&
+                                item.tenderId !== undefined &&
+                                item.trancheId !== undefined && (
+                                  <div
+                                    className="flex items-center gap-1.5 pt-1.5"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void ledger.resolveTrancheAppeal({
+                                          tenderId: item.tenderId!,
+                                          trancheId: item.trancheId!,
+                                          decision: "APPROVE",
+                                        });
+                                      }}
+                                      className="px-2 py-1 rounded border border-black bg-emerald-400 hover:bg-emerald-300 text-black font-heading font-black text-[9px] uppercase cursor-pointer"
+                                    >
+                                      Approve &amp; Unfreeze
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void ledger.resolveTrancheAppeal({
+                                          tenderId: item.tenderId!,
+                                          trancheId: item.trancheId!,
+                                          decision: "REJECT",
+                                        });
+                                      }}
+                                      className="px-2 py-1 rounded border border-black bg-red-600 hover:bg-red-500 text-white font-heading font-black text-[9px] uppercase cursor-pointer"
+                                    >
+                                      Keep Blocked
+                                    </button>
+                                  </div>
+                                )}
                             </div>
                           ))
                         )}

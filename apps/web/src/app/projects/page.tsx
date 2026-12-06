@@ -33,6 +33,7 @@ import {
   Layers,
   Send,
   Lock,
+  Flag,
   Unlock,
   AlertCircle,
   RefreshCw,
@@ -565,6 +566,59 @@ export default function ProjectsPage() {
   const [proofUploadTab, setProofUploadTab] = useState<"UPLOAD" | "PROOFS_LOG">("UPLOAD");
   const [copiedUploadHash, setCopiedUploadHash] = useState<boolean>(false);
 
+  // NGO "REPORT" Appeal Application Modal State
+  const [reportModalTarget, setReportModalTarget] = useState<{
+    tenderId: number;
+    trancheId: number;
+    frozenAmount: number;
+    flaggedHash: string;
+    invoiceNo?: string;
+    vendorName?: string;
+  } | null>(null);
+  const [appealReasonInput, setAppealReasonInput] = useState<string>("");
+  const [appealSubmitting, setAppealSubmitting] = useState<boolean>(false);
+  const [appealModalError, setAppealModalError] = useState<string | null>(null);
+  const [appealToastSuccess, setAppealToastSuccess] = useState<string | null>(null);
+
+  const openReportAppealModal = (target: {
+    tenderId: number;
+    trancheId: number;
+    frozenAmount: number;
+    flaggedHash: string;
+    invoiceNo?: string;
+    vendorName?: string;
+  }) => {
+    setAppealModalError(null);
+    setAppealReasonInput("");
+    setReportModalTarget(target);
+  };
+
+  const handleSubmitAppealForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportModalTarget) return;
+    setAppealModalError(null);
+    setAppealSubmitting(true);
+    const res = await ledger.submitTrancheAppeal({
+      tenderId: reportModalTarget.tenderId,
+      trancheId: reportModalTarget.trancheId,
+      reason: appealReasonInput,
+      flaggedHash: reportModalTarget.flaggedHash,
+      invoiceNo: reportModalTarget.invoiceNo,
+      frozenAmount: reportModalTarget.frozenAmount,
+      vendorName: reportModalTarget.vendorName,
+    });
+    setAppealSubmitting(false);
+    if (!res.success) {
+      setAppealModalError(res.error || "Please enter a clear appeal explanation.");
+      return;
+    }
+    setAppealToastSuccess(
+      `✓ APPEAL SUBMITTED for Tender #${reportModalTarget.tenderId}, Tranche #${reportModalTarget.trancheId}. Donor review notification sent.`
+    );
+    setReportModalTarget(null);
+    setAppealReasonInput("");
+  };
+
   const proofFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleProofFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -607,11 +661,32 @@ export default function ProjectsPage() {
   const handleLoadDuplicateSample = () => {
     setProofUploadSuccessMessage(null);
     setProofUploadErrorMessage(null);
-    // Load Tranche #1 settled proof hash and bill reference
-    setProofUploadBillRef("INV-2024-GSDA-001");
-    setProofUploadFileName("GSDA_Borehole_Resistivity_Tomography_Scan.png");
-    setProofUploadFileBytes(2451000);
-    setProofUploadHash("0x7f9a88c2419a4e21b8f0471c9d648210375a004b901a8df9e874100c82fb1294");
+    // Pick a previously anchored proof from a DIFFERENT tender or tranche so cross-tranche fraud alert triggers reliably
+    const crossTrancheEntry = Object.entries(ledger.usedProofHashes || {}).find(
+      ([, meta]) =>
+        meta.tenderId !== activeTargetTender.tenderId || meta.trancheId !== proofUploadTrancheId
+    );
+    if (crossTrancheEntry) {
+      const [hash, meta] = crossTrancheEntry;
+      setProofUploadBillRef(meta.billReference || "INV-2024-GSDA-001");
+      setProofUploadFileName(meta.fileName || "GSDA_Borehole_Resistivity_Tomography_Scan.png");
+      setProofUploadFileBytes(2451000);
+      setProofUploadHash(hash);
+      return;
+    }
+
+    // Explicit fallback guaranteed to come from Tender #1, Tranche #1 (or Tender #4, Tranche #1 if T1/T1 selected)
+    if (activeTargetTender.tenderId === 1 && proofUploadTrancheId === 1) {
+      setProofUploadBillRef("INV-2024-GSDA-001");
+      setProofUploadFileName("GSDA_Borehole_Resistivity_Tomography_Scan.png");
+      setProofUploadFileBytes(2451000);
+      setProofUploadHash("0x7f9a88c2419a4e21b8f0471c9d648210375a004b901a8df9e874100c82fb1294");
+    } else {
+      setProofUploadBillRef("INV-2024-MH-T1-001");
+      setProofUploadFileName("Ward4_Aquifer_Resistivity_Sounding_Signoff.png");
+      setProofUploadFileBytes(2451000);
+      setProofUploadHash("0x3b890f5c1d72aa68329b31d4e08210375a004b901a8df9e874100c82fb1294a1");
+    }
   };
 
   const handleExecuteProofSubmission = (e: React.FormEvent) => {
@@ -638,7 +713,12 @@ export default function ProjectsPage() {
     });
 
     if (result.duplicate) {
-      setProofUploadErrorMessage(result.error || "Blocked: Duplicate proof hash or bill detected.");
+      setProofUploadErrorMessage(result.error || "Blocked: Cross-tranche duplicate proof hash or bill detected.");
+    } else if (result.idempotentSameTranche) {
+      setProofUploadSuccessMessage(
+        result.message ||
+          `✓ Already verified under this tranche — no fault (Tender #${activeTargetTender.tenderId}, Tranche #${proofUploadTrancheId}).`
+      );
     } else {
       setProofUploadSuccessMessage(
         `✓ Proof & Bill Anchored! SHA-256 Hash (${result.record.sha256Hash.slice(0, 10)}...) verified unique. Attached to Tranche #${proofUploadTrancheId}.`
@@ -1329,22 +1409,38 @@ export default function ProjectsPage() {
             </span>
           </div>
 
-          <div className="card-brutal p-5 rounded-xl border-2 border-black flex flex-col gap-1.5 bg-sage/30">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] uppercase font-bold text-black/60">Disbursed / Vault</span>
-              <span className={`text-[9px] font-mono font-black px-1.5 py-0.5 rounded border border-black uppercase ${
-                isFrozen ? "bg-red-200 text-red-900" : "bg-emerald-200 text-emerald-900"
-              }`}>
-                {isFrozen ? "FROZEN" : "ESCROW SAFE"}
-              </span>
-            </div>
-            <span className="font-heading font-black text-xl text-emerald-900 truncate" title={`${formatInr(safeReleasedInr)} / ${formatInr(safeVaultInr)}`}>
-              {formatInr(safeReleasedInr)} / {formatInr(safeVaultInr)}
-            </span>
-            <span className="font-mono text-xs text-black/70 font-bold">
-              Disbursed: {formatInr(safeReleasedInr)} • Vault: {formatInr(safeVaultInr)} (Sum: {formatInr(safeCommittedInr)})
-            </span>
-          </div>
+          {(() => {
+            const totalBlockedInr = Object.values(ledger.blockedTranches).reduce(
+              (sum, b) => sum + (b.status === "BLOCKED" ? Number(b.blockedAmount || 0) : 0),
+              0
+            );
+            return (
+              <div className={`card-brutal p-5 rounded-xl border-2 border-black flex flex-col gap-1.5 ${totalBlockedInr > 0 ? "bg-red-50/70 border-red-700" : "bg-sage/30"}`}>
+                <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                  <span className="font-mono text-[10px] uppercase font-bold text-black/60">Disbursed / Vault</span>
+                  <div className="flex items-center gap-1">
+                    {totalBlockedInr > 0 && (
+                      <span className="text-[9px] font-mono font-black px-1.5 py-0.5 rounded border border-red-800 bg-red-700 text-white uppercase">
+                        BLOCKED: {formatInr(totalBlockedInr)}
+                      </span>
+                    )}
+                    <span className={`text-[9px] font-mono font-black px-1.5 py-0.5 rounded border border-black uppercase ${
+                      isFrozen ? "bg-red-200 text-red-900" : "bg-emerald-200 text-emerald-900"
+                    }`}>
+                      {isFrozen ? "FROZEN" : "ESCROW SAFE"}
+                    </span>
+                  </div>
+                </div>
+                <span className="font-heading font-black text-xl text-emerald-900 truncate" title={`${formatInr(safeReleasedInr)} / ${formatInr(safeVaultInr)}`}>
+                  {formatInr(safeReleasedInr)} / {formatInr(safeVaultInr)}
+                </span>
+                <span className="font-mono text-xs text-black/70 font-bold">
+                  Disbursed: {formatInr(safeReleasedInr)} • Vault: {formatInr(safeVaultInr)}
+                  {totalBlockedInr > 0 ? ` • Blocked: ${formatInr(totalBlockedInr)}` : ` (Sum: ${formatInr(safeCommittedInr)})`}
+                </span>
+              </div>
+            );
+          })()}
 
           <div className="card-brutal p-5 rounded-xl border-2 border-black flex flex-col gap-1.5 bg-white">
             <div className="flex items-center justify-between">
@@ -1829,14 +1925,50 @@ export default function ProjectsPage() {
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={ledger.dismissMalpracticeAlert}
-                        className="btn-brutal bg-white hover:bg-red-100 text-red-950 font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-red-600 uppercase flex items-center gap-1 shadow-brutal-xs cursor-pointer"
-                      >
-                        <X className="w-4 h-4 text-red-700" />
-                        <span>DISMISS ALERT</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(() => {
+                          const alertKey = `${ledger.malpracticeAlert.tenderId}-${ledger.malpracticeAlert.trancheId}`;
+                          const alertAppeal = ledger.trancheAppeals?.[alertKey];
+                          const isPendingAppeal =
+                            alertAppeal?.status === "APPEAL_PENDING" ||
+                            alertAppeal?.status === "PENDING_DONOR_REVIEW";
+                          if (isPendingAppeal) {
+                            return (
+                              <span className="bg-amber-300 text-black font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase shadow-brutal-xs">
+                                📩 APPEAL SUBMITTED
+                              </span>
+                            );
+                          }
+                          return (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openReportAppealModal({
+                                  tenderId: ledger.malpracticeAlert!.tenderId,
+                                  trancheId: ledger.malpracticeAlert!.trancheId,
+                                  frozenAmount: ledger.malpracticeAlert!.claimedAmountInr,
+                                  flaggedHash: ledger.malpracticeAlert!.attemptedHash,
+                                  invoiceNo: ledger.malpracticeAlert!.attemptedBillRef,
+                                  vendorName: activeTargetTender.winningVendor,
+                                })
+                              }
+                              className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                            >
+                              <Flag className="w-3.5 h-3.5 text-black" />
+                              <span>REPORT</span>
+                            </button>
+                          );
+                        })()}
+
+                        <button
+                          type="button"
+                          onClick={ledger.dismissMalpracticeAlert}
+                          className="btn-brutal bg-white hover:bg-red-100 text-red-950 font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-red-600 uppercase flex items-center gap-1 shadow-brutal-xs cursor-pointer"
+                        >
+                          <X className="w-4 h-4 text-red-700" />
+                          <span>DISMISS ALERT</span>
+                        </button>
+                      </div>
                     </div>
 
                     <p className="font-body text-xs text-red-900 font-medium leading-relaxed">
@@ -1870,11 +2002,69 @@ export default function ProjectsPage() {
                       </div>
 
                       <div className="p-2.5 rounded-lg border-2 border-red-600 bg-red-100/80">
-                        <span className="font-bold text-red-800 block text-[10px] uppercase">Escrow Protection Guarantee:</span>
-                        <span className="font-black text-red-950 text-xs block">₹0.00 DISBURSED</span>
-                        <span className="text-red-900 text-[10px] font-bold block">100% Donor Funds Preserved</span>
+                        <span className="font-bold text-red-800 block text-[10px] uppercase">Tranche Status: FROZEN</span>
+                        <span className="font-black text-red-950 text-xs block">
+                          FROZEN ALLOCATION: {formatInr(ledger.malpracticeAlert.claimedAmountInr)}
+                        </span>
+                        <span className="text-red-900 text-[10px] font-bold block">₹0.00 DISBURSED • Fund Release Locked</span>
                       </div>
                     </div>
+
+                    {(() => {
+                      const alertKey = `${ledger.malpracticeAlert!.tenderId}-${ledger.malpracticeAlert!.trancheId}`;
+                      const alertAppeal = ledger.trancheAppeals?.[alertKey];
+                      if (!alertAppeal) return null;
+                      return (
+                        <div className="p-3.5 rounded-xl border-2 border-black bg-amber-50 text-black flex flex-col gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-heading font-black text-xs uppercase">
+                              📩 NGO APPEAL APPLICATION (
+                              {alertAppeal.status === "APPEAL_PENDING" || alertAppeal.status === "PENDING_DONOR_REVIEW"
+                                ? "APPEAL_PENDING"
+                                : alertAppeal.status}
+                              )
+                            </span>
+                            <span className="text-[10px] text-black/60 font-bold">
+                              Submitted {new Date(alertAppeal.submittedAt).toLocaleString()}
+                            </span>
+                          </div>
+                          <p className="text-xs font-body text-black/90 bg-white p-2.5 rounded-lg border border-black/30">
+                            &ldquo;{alertAppeal.appealReason || alertAppeal.reason}&rdquo;
+                          </p>
+                          {ledger.isDonorView &&
+                            (alertAppeal.status === "APPEAL_PENDING" || alertAppeal.status === "PENDING_DONOR_REVIEW") && (
+                            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void ledger.resolveTrancheAppeal({
+                                    tenderId: alertAppeal.tenderId,
+                                    trancheId: alertAppeal.trancheId,
+                                    decision: "REJECT",
+                                  })
+                                }
+                                className="btn-brutal px-3 py-1.5 rounded-lg border-2 border-black bg-red-600 hover:bg-red-500 text-white font-heading font-black text-[11px] uppercase cursor-pointer"
+                              >
+                                Keep Blocked
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void ledger.resolveTrancheAppeal({
+                                    tenderId: alertAppeal.tenderId,
+                                    trancheId: alertAppeal.trancheId,
+                                    decision: "APPROVE",
+                                  })
+                                }
+                                className="btn-brutal px-3.5 py-1.5 rounded-lg border-2 border-black bg-emerald-400 hover:bg-emerald-300 text-black font-heading font-black text-[11px] uppercase cursor-pointer"
+                              >
+                                Approve &amp; Unfreeze
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -2023,27 +2213,70 @@ export default function ProjectsPage() {
                             },
                           ];
 
+                          const bucketSummary = allTranches.reduce(
+                            (acc, t) => {
+                              const bucket = ledger.getTrancheFlowBucket(
+                                activeTargetTender.tenderId,
+                                t.id,
+                                t.isDone
+                              );
+                              if (bucket === "DISBURSED") acc.disbursed += t.amountInr;
+                              else if (bucket === "BLOCKED") acc.blocked += t.amountInr;
+                              else if (bucket === "APPEAL_PENDING") acc.appealPending += t.amountInr;
+                              else acc.available += t.amountInr;
+                              acc.perTranche[t.id] = bucket;
+                              return acc;
+                            },
+                            {
+                              available: 0,
+                              blocked: 0,
+                              appealPending: 0,
+                              disbursed: 0,
+                              perTranche: {} as Record<number, string>,
+                            }
+                          );
+                          const tenderFlowLogs = ledger.fundFlowTransfers
+                            .filter((x) => x.tenderId === activeTargetTender.tenderId)
+                            .slice(0, 3);
+
                           const renderStep2TrancheCard = (tranche: typeof allTranches[0]) => {
                             const userStakeInr = ledger.getUserTrancheContribution(activeTargetTender.tenderId, tranche.id);
                             const hasStake = userStakeInr > 0;
                             const trancheNotif = ledger.trancheNotifications.find(
                               (n) => n.tenderId === activeTargetTender.tenderId && n.trancheId === tranche.id
                             );
-                            const isPendingAck = trancheNotif?.status === "PENDING_DONOR_ACK";
-                            const isAcknowledged = trancheNotif?.status === "ACKNOWLEDGED";
+                            const blockedKey = `${activeTargetTender.tenderId}-${tranche.id}`;
+                            const blockedInfo = ledger.blockedTranches[blockedKey];
+                            const trancheAppeal = ledger.trancheAppeals?.[blockedKey];
+                            const isFrozenTranche =
+                              Boolean(blockedInfo?.isFrozen) ||
+                              blockedInfo?.status === "FROZEN" ||
+                              blockedInfo?.status === "BLOCKED" ||
+                              blockedInfo?.status === "APPEAL_PENDING" ||
+                              tranche.status === "FROZEN" ||
+                              tranche.status === "BLOCKED";
+                            const hasPendingAppeal =
+                              trancheAppeal?.status === "APPEAL_PENDING" ||
+                              trancheAppeal?.status === "PENDING_DONOR_REVIEW";
+                            const blockedAmountInr =
+                              blockedInfo?.frozenAmount ?? blockedInfo?.blockedAmount ?? tranche.amountInr;
+                            const isPendingAck = !isFrozenTranche && trancheNotif?.status === "PENDING_DONOR_ACK";
+                            const isAcknowledged = !isFrozenTranche && trancheNotif?.status === "ACKNOWLEDGED";
                             const trancheEvidence = tranche.id === 1 ? TRANCHE_1_EVIDENCE : tranche.id === 2 ? TRANCHE_2_EVIDENCE : [];
 
                             return (
                               <div
                                 key={tranche.id}
-                                className={`card-tactile rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4 border-2 border-black h-full ${
-                                  tranche.isDone || isAcknowledged
-                                    ? "bg-sage/30"
+                                className={`card-tactile rounded-2xl p-5 sm:p-6 flex flex-col justify-between gap-4 border-2 h-full ${
+                                  isFrozenTranche
+                                    ? "bg-red-50 border-red-700 ring-2 ring-red-600 shadow-brutal"
+                                    : tranche.isDone || isAcknowledged
+                                    ? "bg-sage/30 border-black"
                                     : isPendingAck && ledger.isDonorView && hasStake
-                                    ? "bg-amber-50/90 ring-2 ring-amber-500 shadow-brutal"
+                                    ? "bg-amber-50/90 border-black ring-2 ring-amber-500 shadow-brutal"
                                     : tranche.isOpenForFunding
-                                    ? "bg-amber-50/80 ring-2 ring-primary shadow-brutal"
-                                    : "bg-white"
+                                    ? "bg-amber-50/80 border-black ring-2 ring-primary shadow-brutal"
+                                    : "bg-white border-black"
                                 }`}
                               >
                                 <div className="flex flex-col gap-2.5 font-mono text-xs">
@@ -2054,17 +2287,25 @@ export default function ProjectsPage() {
                                           TRANCHE #{tranche.id}
                                         </span>
                                         <span
-                                          className={`text-[9px] font-black px-2 py-0.5 rounded border border-black uppercase ${
-                                            tranche.isDone || isAcknowledged
-                                              ? "bg-emerald-200 text-emerald-950"
+                                          className={`text-[9px] font-black px-2 py-0.5 rounded border uppercase ${
+                                            isFrozenTranche && hasPendingAppeal
+                                              ? "bg-amber-300 text-black border-black"
+                                              : isFrozenTranche
+                                              ? "bg-red-700 text-white border-red-950"
+                                              : tranche.isDone || isAcknowledged
+                                              ? "bg-emerald-200 text-emerald-950 border-black"
                                               : isPendingAck && ledger.isDonorView && hasStake
                                               ? "bg-amber-300 text-amber-950 border-amber-600 animate-pulse"
                                               : tranche.isOpenForFunding
-                                              ? "bg-primary text-black font-extrabold animate-pulse"
-                                              : "bg-neutral-100 text-black/70"
+                                              ? "bg-primary text-black border-black font-extrabold animate-pulse"
+                                              : "bg-neutral-100 text-black/70 border-black"
                                           }`}
                                         >
-                                          {isAcknowledged
+                                          {isFrozenTranche && hasPendingAppeal
+                                            ? "📩 APPEAL SUBMITTED"
+                                            : isFrozenTranche
+                                            ? "❄️ FROZEN"
+                                            : isAcknowledged
                                             ? "✓ DONOR AUTHORIZED & RELEASED"
                                             : isPendingAck && ledger.isDonorView && hasStake
                                             ? "🔔 REVIEW & ACKNOWLEDGE REQUIRED"
@@ -2072,6 +2313,11 @@ export default function ProjectsPage() {
                                             ? "⚡ OPEN FOR FUNDING • NEXT TARGET"
                                             : tranche.status}
                                         </span>
+                                        {isFrozenTranche && (
+                                          <span className="text-[9px] font-black px-2 py-0.5 rounded border border-red-800 bg-red-200 text-red-950 uppercase">
+                                            FROZEN: {formatInr(blockedAmountInr)}
+                                          </span>
+                                        )}
                                         {ledger.isDonorView && (
                                           <span
                                             className={`text-[9px] font-black px-2 py-0.5 rounded border border-black uppercase ${
@@ -2236,6 +2482,95 @@ export default function ProjectsPage() {
 
                                   {/* Donor Tranche Notification & Release Acknowledgment Gate */}
                                   {(() => {
+                                    if (isFrozenTranche) {
+                                      return (
+                                        <div className="mt-2 p-3.5 rounded-xl border-2 border-red-700 bg-red-100 text-red-950 flex flex-col gap-2 font-mono shadow-brutal-2xs">
+                                          <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <span className="font-heading font-black text-xs text-red-950 uppercase flex items-center gap-1.5">
+                                              <ShieldAlert className="w-4 h-4 text-red-700 shrink-0" />
+                                              <span>
+                                                {hasPendingAppeal ? "TRANCHE FROZEN · APPEAL SUBMITTED" : "TRANCHE AUTOMATICALLY FROZEN"}
+                                              </span>
+                                            </span>
+                                            <span className="px-2 py-0.5 rounded border border-red-800 bg-red-700 text-white text-[10px] font-black">
+                                              FROZEN: {formatInr(blockedAmountInr)}
+                                            </span>
+                                          </div>
+                                          <p className="text-[11px] font-body text-red-900 leading-snug font-medium">
+                                            {blockedInfo?.freezeReason ||
+                                              blockedInfo?.blockReason ||
+                                              "Duplicate/integrity alert active on this tranche allocation. Fund disbursement is frozen."}
+                                          </p>
+
+                                          {trancheAppeal && (
+                                            <div className="p-2.5 rounded-lg border border-black bg-white text-black flex flex-col gap-1.5">
+                                              <div className="flex items-center justify-between text-[10px] font-black uppercase">
+                                                <span>NGO Appeal ({trancheAppeal.status})</span>
+                                                <span className="text-black/60">{new Date(trancheAppeal.submittedAt).toLocaleDateString()}</span>
+                                              </div>
+                                              <p className="text-[11px] font-body text-black/85">&ldquo;{trancheAppeal.appealReason || trancheAppeal.reason}&rdquo;</p>
+                                              {ledger.isDonorView &&
+                                                (trancheAppeal.status === "APPEAL_PENDING" || trancheAppeal.status === "PENDING_DONOR_REVIEW") && (
+                                                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      void ledger.resolveTrancheAppeal({
+                                                        tenderId: activeTargetTender.tenderId,
+                                                        trancheId: tranche.id,
+                                                        decision: "REJECT",
+                                                      })
+                                                    }
+                                                    className="px-2.5 py-1 rounded border border-black bg-red-600 hover:bg-red-500 text-white font-heading font-black text-[10px] uppercase cursor-pointer"
+                                                  >
+                                                    Keep Blocked
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      void ledger.resolveTrancheAppeal({
+                                                        tenderId: activeTargetTender.tenderId,
+                                                        trancheId: tranche.id,
+                                                        decision: "APPROVE",
+                                                      })
+                                                    }
+                                                    className="px-2.5 py-1 rounded border border-black bg-emerald-400 hover:bg-emerald-300 text-black font-heading font-black text-[10px] uppercase cursor-pointer"
+                                                  >
+                                                    Approve &amp; Unfreeze
+                                                  </button>
+                                                </div>
+                                              )}
+                                            </div>
+                                          )}
+
+                                          {!hasPendingAppeal && (
+                                            <div className="flex justify-end pt-1">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  openReportAppealModal({
+                                                    tenderId: activeTargetTender.tenderId,
+                                                    trancheId: tranche.id,
+                                                    frozenAmount: blockedAmountInr,
+                                                    flaggedHash:
+                                                      blockedInfo?.flaggedHash ||
+                                                      blockedInfo?.attemptedHash ||
+                                                      proofUploadHash,
+                                                    invoiceNo: blockedInfo?.invoiceNo,
+                                                    vendorName: activeTargetTender.winningVendor,
+                                                  })
+                                                }
+                                                className="btn-brutal px-3 py-1 rounded-lg border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-[10px] uppercase flex items-center gap-1 cursor-pointer"
+                                              >
+                                                <Flag className="w-3 h-3 text-black" />
+                                                <span>REPORT</span>
+                                              </button>
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    }
+
                                     if (isPendingAck) {
                                       if (ledger.isDonorView && hasStake) {
                                         return (
@@ -2363,19 +2698,23 @@ export default function ProjectsPage() {
                                   <span className="text-[11px] font-bold text-black/70">
                                     Allocation: <strong className="text-black">{formatInr(tranche.amountInr)}</strong>
                                   </span>
-                                  {tranche.isDone || isAcknowledged ? (
+                                  {isFrozenTranche ? (
+                                    <span className="text-[10px] font-black bg-red-700 text-white px-2 py-0.5 rounded border border-black uppercase">
+                                      {hasPendingAppeal ? "⏳ APPEAL_PENDING" : "🚫 BLOCKED HOLD"}
+                                    </span>
+                                  ) : tranche.isDone || isAcknowledged ? (
                                     <span className="text-[10px] font-bold text-emerald-800 flex items-center gap-1">
                                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                                       <span>{isAcknowledged ? "RELEASE AUTHORIZED" : "100% DISBURSED"}</span>
                                     </span>
                                   ) : tranche.isOpenForFunding ? (
                                     <span className="text-[10px] font-black bg-primary text-black px-2 py-0.5 rounded border border-black">
-                                      READY TO FUND
+                                      AVAILABLE · READY
                                     </span>
                                   ) : (
                                     <span className="text-[10px] font-bold text-black/60 flex items-center gap-1">
                                       <Lock className="w-3 h-3 text-black/40" />
-                                      <span>ESCROW LOCKED</span>
+                                      <span>AVAILABLE · ESCROW LOCKED</span>
                                     </span>
                                   )}
                                 </div>
@@ -2385,6 +2724,113 @@ export default function ProjectsPage() {
 
                           return (
                             <div className="flex flex-col gap-3">
+                              {/* Judge-Friendly Token / Escrow Flow Summary */}
+                              <div className="p-3.5 sm:p-4 rounded-xl border-2 border-black bg-white shadow-brutal-xs flex flex-col gap-3 font-mono text-xs">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-heading font-black text-[11px] uppercase text-black">
+                                    ⚡ ESCROW TOKEN FLOW PIPELINE (TENDER #{activeTargetTender.tenderId})
+                                  </span>
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {allTranches.map((t, tIdx) => {
+                                      const b = bucketSummary.perTranche[t.id] || "AVAILABLE";
+                                      return (
+                                        <button
+                                          key={t.id}
+                                          type="button"
+                                          onClick={() => setActiveTrancheIndex(tIdx)}
+                                          className={`px-1.5 py-0.5 rounded border border-black text-[9px] font-black uppercase cursor-pointer ${
+                                            b === "DISBURSED"
+                                              ? "bg-emerald-200 text-emerald-950"
+                                              : b === "APPEAL_PENDING"
+                                              ? "bg-amber-300 text-black"
+                                              : b === "BLOCKED"
+                                              ? "bg-red-700 text-white"
+                                              : "bg-neutral-100 text-black"
+                                          }`}
+                                        >
+                                          T{t.id}: {b}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-stretch">
+                                  <div className="p-2.5 rounded-lg border-2 border-black bg-neutral-50 flex flex-col justify-between gap-1">
+                                    <span className="text-[9px] font-black uppercase text-black/60">
+                                      1. Tranche Allocation (AVAILABLE)
+                                    </span>
+                                    <span className="font-heading font-black text-sm text-black">
+                                      {formatInr(bucketSummary.available)}
+                                    </span>
+                                    <span className="text-[9px] text-black/60">
+                                      Donor → Escrow Pool (Releasable)
+                                    </span>
+                                  </div>
+
+                                  <div
+                                    className={`p-2.5 rounded-lg border-2 flex flex-col justify-between gap-1 ${
+                                      bucketSummary.blocked + bucketSummary.appealPending > 0
+                                        ? "border-red-700 bg-red-50"
+                                        : "border-black/40 bg-neutral-50"
+                                    }`}
+                                  >
+                                    <span className="text-[9px] font-black uppercase text-red-900">
+                                      2. Blocked Hold (BLOCKED / APPEAL_PENDING)
+                                    </span>
+                                    <span className="font-heading font-black text-sm text-red-950">
+                                      {formatInr(bucketSummary.blocked + bucketSummary.appealPending)}
+                                    </span>
+                                    <span className="text-[9px] text-red-900 font-bold">
+                                      Blocked: {formatInr(bucketSummary.blocked)} • Appeal: {formatInr(bucketSummary.appealPending)}
+                                    </span>
+                                  </div>
+
+                                  <div className="p-2.5 rounded-lg border-2 border-emerald-700 bg-emerald-50 flex flex-col justify-between gap-1">
+                                    <span className="text-[9px] font-black uppercase text-emerald-900">
+                                      3. NGO / Vendor Payout (DISBURSED)
+                                    </span>
+                                    <span className="font-heading font-black text-sm text-emerald-950">
+                                      {formatInr(bucketSummary.disbursed)}
+                                    </span>
+                                    <span className="text-[9px] text-emerald-900">
+                                      Escrow → Verified NGO/Vendor
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {tenderFlowLogs.length > 0 && (
+                                  <div className="pt-2 border-t border-black/15 flex flex-col gap-1">
+                                    <span className="text-[9px] font-black uppercase text-black/60">
+                                      RECENT TOKEN TRANSFERS (DONOR → ESCROW → NGO/VENDOR):
+                                    </span>
+                                    {tenderFlowLogs.map((tx) => (
+                                      <div
+                                        key={tx.id}
+                                        className="flex flex-wrap items-center justify-between gap-2 text-[10px] px-2 py-1 rounded bg-neutral-100 border border-black/20"
+                                      >
+                                        <span className="font-bold text-black">
+                                          Tranche #{tx.trancheId}: {tx.fromParty} → {tx.toParty}
+                                        </span>
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="font-black text-black">
+                                            {formatInr(tx.amount)}
+                                          </span>
+                                          <span className="px-1.5 py-0.2 rounded border border-black bg-white text-[9px] font-black">
+                                            {tx.flowBucket}
+                                          </span>
+                                          {tx.hash && (
+                                            <span className="text-[9px] text-black/60">
+                                              {tx.hash.slice(0, 10)}...
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+
                               <div className="relative flex items-center justify-between gap-3 sm:gap-4 w-full">
                                 {/* Left Arrow Button */}
                                 <button
@@ -2718,9 +3164,54 @@ export default function ProjectsPage() {
                             )}
 
                             {proofUploadErrorMessage && (
-                              <div className="p-3 rounded-lg bg-red-100 border-2 border-red-600 font-mono text-xs text-red-950 font-bold flex items-center gap-2">
-                                <ShieldAlert className="w-4 h-4 text-red-700 shrink-0" />
-                                <span>{proofUploadErrorMessage}</span>
+                              <div className="p-3.5 rounded-xl bg-red-100 border-2 border-red-600 font-mono text-xs text-red-950 flex flex-col gap-2.5">
+                                <div className="flex items-start justify-between gap-2 flex-wrap">
+                                  <div className="flex items-center gap-2 font-bold">
+                                    <ShieldAlert className="w-4 h-4 text-red-700 shrink-0" />
+                                    <span>{proofUploadErrorMessage}</span>
+                                  </div>
+                                  {(() => {
+                                    const activeFreezeKey = `${activeTargetTender.tenderId}-${proofUploadTrancheId}`;
+                                    const freezeRec = ledger.blockedTranches[activeFreezeKey];
+                                    const appealRec = ledger.trancheAppeals?.[activeFreezeKey];
+                                    if (!freezeRec?.isFrozen && freezeRec?.status !== "FROZEN" && freezeRec?.status !== "BLOCKED" && freezeRec?.status !== "APPEAL_PENDING") {
+                                      return null;
+                                    }
+                                    if (appealRec?.status === "APPEAL_PENDING" || appealRec?.status === "PENDING_DONOR_REVIEW") {
+                                      return (
+                                        <span className="px-2.5 py-1 rounded-lg border-2 border-black bg-amber-300 text-black font-heading font-black text-[10px] uppercase shrink-0">
+                                          📩 APPEAL SUBMITTED
+                                        </span>
+                                      );
+                                    }
+                                    return (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openReportAppealModal({
+                                            tenderId: activeTargetTender.tenderId,
+                                            trancheId: proofUploadTrancheId,
+                                            frozenAmount: freezeRec.frozenAmount || proofUploadClaimAmountInr,
+                                            flaggedHash: freezeRec.flaggedHash || proofUploadHash,
+                                            invoiceNo: freezeRec.invoiceNo || proofUploadBillRef,
+                                            vendorName: proofUploadVendorName || activeTargetTender.winningVendor,
+                                          })
+                                        }
+                                        className="btn-brutal px-3.5 py-1.5 rounded-lg border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer shrink-0"
+                                      >
+                                        <Flag className="w-3.5 h-3.5 text-black" />
+                                        <span>REPORT</span>
+                                      </button>
+                                    );
+                                  })()}
+                                </div>
+                              </div>
+                            )}
+
+                            {appealToastSuccess && (
+                              <div className="p-3 rounded-lg bg-amber-100 border-2 border-black font-mono text-xs text-black font-bold flex items-center gap-2">
+                                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                                <span>{appealToastSuccess}</span>
                               </div>
                             )}
 
@@ -2770,10 +3261,12 @@ export default function ProjectsPage() {
                                         className={`text-[9px] font-black px-2 py-0.5 rounded border uppercase ${
                                           proof.status === "VERIFIED"
                                             ? "bg-emerald-100 text-emerald-950 border-emerald-500"
-                                            : "bg-red-200 text-red-950 border-red-600"
+                                            : "bg-red-700 text-white border-red-900"
                                         }`}
                                       >
-                                        {proof.status === "VERIFIED" ? "✓ VERIFIED UNIQUE" : "BLOCKED DUPLICATE"}
+                                        {proof.status === "VERIFIED"
+                                          ? "✓ VERIFIED UNIQUE"
+                                          : `🚫 BLOCKED • ${formatInr(proof.claimedAmountInr)}`}
                                       </span>
                                     </div>
 
@@ -3989,6 +4482,97 @@ export default function ProjectsPage() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ── NGO "REPORT" APPEAL APPLICATION MODAL ── */}
+      {reportModalTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs animate-in fade-in duration-150 font-mono text-xs">
+          <form
+            onSubmit={handleSubmitAppealForm}
+            className="w-full max-w-xl bg-white border-2 border-black rounded-2xl shadow-brutal-lg p-5 sm:p-6 flex flex-col gap-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between pb-3 border-b-2 border-black">
+              <div className="flex items-center gap-2">
+                <Flag className="w-5 h-5 text-red-700 shrink-0" />
+                <span className="font-heading font-black text-base sm:text-lg uppercase text-black">
+                  NGO TRANCHE UNFREEZE APPEAL APPLICATION
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReportModalTarget(null)}
+                className="p-1 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 text-black cursor-pointer shadow-brutal-xs"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="font-body text-xs text-black/80 leading-relaxed">
+              Submit a formal explanation for donors explaining why this automatically frozen tranche should be reviewed and unfrozen.
+            </p>
+
+            {/* Read-Only Reference Fields */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="p-3 rounded-xl border-2 border-black bg-neutral-100">
+                <span className="text-[10px] font-bold uppercase text-black/60 block">Target Tranche ID:</span>
+                <span className="font-black text-sm text-black">
+                  Tender #{reportModalTarget.tenderId} · Tranche #{reportModalTarget.trancheId}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl border-2 border-red-700 bg-red-50">
+                <span className="text-[10px] font-bold uppercase text-red-800 block">Frozen Amount (Held):</span>
+                <span className="font-black text-sm text-red-950">
+                  {formatInr(reportModalTarget.frozenAmount)}
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl border-2 border-black bg-neutral-100">
+              <span className="text-[10px] font-bold uppercase text-black/60 block">Flagged SHA-256 Hash:</span>
+              <span className="font-mono text-[11px] font-black text-black break-all block">
+                {reportModalTarget.flaggedHash || "N/A"}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-[11px] font-black uppercase text-black">
+                FORMAL APPEAL REASON (REQUESTING RELEASE OF FROZEN MONEY):
+              </label>
+              <textarea
+                required
+                rows={4}
+                value={appealReasonInput}
+                onChange={(e) => setAppealReasonInput(e.target.value)}
+                placeholder="Explain invoice correction, clerical vendor resubmission context, or verified supporting evidence for donor review..."
+                className="input-brutal w-full p-3 text-xs font-body"
+              />
+            </div>
+
+            {appealModalError && (
+              <div className="p-2.5 rounded-lg border-2 border-red-600 bg-red-50 text-red-950 font-bold text-xs">
+                {appealModalError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t-2 border-black">
+              <button
+                type="button"
+                onClick={() => setReportModalTarget(null)}
+                className="btn-brutal px-4 py-2 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 font-heading font-black text-xs uppercase cursor-pointer"
+              >
+                CANCEL
+              </button>
+              <button
+                type="submit"
+                disabled={appealSubmitting}
+                className="btn-brutal px-5 py-2.5 rounded-xl border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-sm cursor-pointer disabled:opacity-50"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{appealSubmitting ? "SUBMITTING APPEAL..." : "SUBMIT APPEAL TO DONORS →"}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

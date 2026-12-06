@@ -163,7 +163,25 @@ def test_duplicate_invoice_and_hash_mismatch_gates():
     assert valid_proof.status_code == 200
     proof_hash = valid_proof.json()["workProofHash"]
 
-    # 3. Duplicate invoice submission rejected with HTTP 409
+    # 2b. Same tender + same tranche re-submission is accepted idempotently (200 OK, no duplicate fault)
+    same_tranche_resubmit = client.post(
+        "/api/verify-tranche-proof",
+        headers={"Authorization": f"Bearer {ngo_token}"},
+        json={
+            "tenderId": 1,
+            "trancheIndex": 2,
+            "vendorName": "Wardha Drilling Co",
+            "invoiceNo": "INV-UNIQUE-SEC-778",
+            "invoicedAmountInr": 150000,
+        },
+    )
+    assert same_tranche_resubmit.status_code == 200
+    same_body = same_tranche_resubmit.json()
+    assert same_body["verified"] is True
+    assert same_body["idempotentSameTranche"] is True
+    assert same_body["duplicate"] is False
+
+    # 3. Cross-tranche / cross-tender duplicate invoice submission rejected with HTTP 409
     dup_proof = client.post(
         "/api/verify-tranche-proof",
         headers={"Authorization": f"Bearer {ngo_token}"},
@@ -176,6 +194,7 @@ def test_duplicate_invoice_and_hash_mismatch_gates():
         },
     )
     assert dup_proof.status_code == 409
+    assert "Tender #1" in str(dup_proof.json()["detail"])
 
     # 4. Donor release without workProofHash rejected (HTTP 400)
     no_hash_release = client.post(
@@ -299,3 +318,128 @@ def test_strict_signup_validation_and_duplicate_checks():
     )
     assert dup_email.status_code == 409
     assert dup_email.json()["detail"] == "This username is taken. Try some other username"
+
+
+def test_auto_freeze_and_ngo_appeal_donor_resolution_flow():
+    import time
+
+    suffix = str(int(time.time() * 1000))
+    ngo_token = client.post(
+        "/api/auth/login",
+        json={
+            "userId": "TEST-NGO-APPEAL-01",
+            "email": "appeal-ngo@blackholeledger.org",
+            "password": "StrongPassword#123",
+            "role": "NGO",
+        },
+    ).json()["token"]
+    donor_token = client.post(
+        "/api/auth/login",
+        json={
+            "userId": "TEST-DONOR-APPEAL-01",
+            "email": "appeal-donor@blackholeledger.org",
+            "password": "StrongPassword#123",
+            "role": "DONOR",
+        },
+    ).json()["token"]
+
+    inv = f"INV-FREEZE-APPEAL-{suffix}"
+    first = client.post(
+        "/api/verify-tranche-proof",
+        headers={"Authorization": f"Bearer {ngo_token}"},
+        json={
+            "tenderId": 77,
+            "trancheIndex": 1,
+            "vendorName": "Wardha Drilling Co",
+            "invoiceNo": inv,
+            "invoicedAmountInr": 210000,
+        },
+    )
+    assert first.status_code == 200
+    proof_hash = first.json()["workProofHash"]
+
+    # Cross-tranche reuse on Tender #77 Tranche #2 auto-freezes Tranche #2
+    dup = client.post(
+        "/api/verify-tranche-proof",
+        headers={"Authorization": f"Bearer {ngo_token}"},
+        json={
+            "tenderId": 77,
+            "trancheIndex": 2,
+            "vendorName": "Wardha Drilling Co",
+            "invoiceNo": inv,
+            "invoicedAmountInr": 210000,
+        },
+    )
+    assert dup.status_code == 409
+    assert dup.json()["detail"]["blockedTranche"]["isFrozen"] is True
+
+    # Release blocked while frozen
+    blocked_rel = client.post(
+        "/api/dashboard/release-next-tranche",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={"tenderId": 77, "trancheId": 2, "workProofHash": proof_hash},
+    )
+    assert blocked_rel.status_code == 409
+
+    # DONOR cannot file an NGO appeal (403)
+    donor_appeal = client.post(
+        "/api/tranches/appeal",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={"tenderId": 77, "trancheId": 2, "reason": "Unauthorized donor appeal"},
+    )
+    assert donor_appeal.status_code == 403
+
+    # NGO files appeal application (APPEAL_PENDING)
+    ngo_appeal = client.post(
+        "/api/tranches/appeal",
+        headers={"Authorization": f"Bearer {ngo_token}"},
+        json={
+            "tenderId": 77,
+            "trancheId": 2,
+            "appealReason": "Clerical attachment reuse; updated GST invoice attached for Tranche #2.",
+            "hash": proof_hash,
+            "frozenAmount": 210000,
+        },
+    )
+    assert ngo_appeal.status_code == 200
+    assert ngo_appeal.json()["appeal"]["status"] == "APPEAL_PENDING"
+    assert ngo_appeal.json()["appeal"]["flowBucket"] == "APPEAL_PENDING"
+
+    # Disbursement still blocked while APPEAL_PENDING (409)
+    appeal_rel = client.post(
+        "/api/dashboard/release-next-tranche",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={"tenderId": 77, "trancheId": 2, "workProofHash": proof_hash},
+    )
+    assert appeal_rel.status_code == 409
+
+    # NGO cannot self-approve its own appeal (403)
+    ngo_resolve = client.post(
+        "/api/tranches/appeal/resolve",
+        headers={"Authorization": f"Bearer {ngo_token}"},
+        json={"tenderId": 77, "trancheId": 2, "decision": "APPROVE"},
+    )
+    assert ngo_resolve.status_code == 403
+
+    # DONOR rejects first -> Keep Blocked; then approves -> AVAILABLE
+    rej = client.post(
+        "/api/tranches/appeal/resolve",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={"tenderId": 77, "trancheId": 2, "decision": "REJECT"},
+    )
+    assert rej.status_code == 200
+    assert rej.json()["trancheFreeze"]["isFrozen"] is True
+    assert rej.json()["trancheFreeze"]["flowBucket"] == "BLOCKED"
+
+    app_res = client.post(
+        "/api/tranches/appeal/resolve",
+        headers={"Authorization": f"Bearer {donor_token}"},
+        json={"tenderId": 77, "trancheId": 2, "decision": "APPROVE"},
+    )
+    assert app_res.status_code == 200
+    assert app_res.json()["trancheFreeze"]["isFrozen"] is False
+    assert app_res.json()["trancheFreeze"]["flowBucket"] == "AVAILABLE"
+
+    flow = client.get("/api/tranches/fund-flow?tenderId=77")
+    assert flow.status_code == 200
+    assert len(flow.json()["transfers"]) >= 4

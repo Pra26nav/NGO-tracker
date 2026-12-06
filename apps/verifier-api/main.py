@@ -30,8 +30,15 @@ from db import (
     get_proof_hash,
     insert_proof_hash,
     find_duplicate_proof,
+    is_same_tender_tranche,
     validate_proof_before_release,
     mark_proof_released,
+    block_tranche_allocation,
+    get_blocked_tranches,
+    submit_tranche_appeal,
+    get_tranche_appeals,
+    resolve_tranche_appeal,
+    get_fund_flow_transfers,
     hash_password,
     verify_password,
 )
@@ -184,6 +191,7 @@ except Exception as e:
     print(f"Warning: Failed to import watchers router: {e}")
 
 GLOBAL_NULLIFIER_REGISTRY = {}
+GLOBAL_NULLIFIER_SCOPE: Dict[str, Dict[str, Any]] = {}
 GLOBAL_PHASH_REGISTRY = []
 ESCROW_STATE = {
     "status": "ACTIVE",
@@ -268,6 +276,7 @@ def compute_real_ela_heatmap(img: Image.Image, quality: int = 85) -> tuple[float
 
 def seed_baseline():
     GLOBAL_NULLIFIER_REGISTRY.clear()
+    GLOBAL_NULLIFIER_SCOPE.clear()
     GLOBAL_PHASH_REGISTRY.clear()
     ESCROW_STATE["status"] = SEED_DATA.get("escrowState", {}).get("status", "ACTIVE")
     ESCROW_STATE["balance_eth"] = float(SEED_DATA.get("financials", {}).get("totalDepositedEth", 50.0))
@@ -346,21 +355,56 @@ class HashLedgerEntryPayload(BaseModel):
 
 class NotificationPayload(BaseModel):
     id: Optional[str] = None
+    type: Optional[str] = "WORK_PROOF"
     userId: Optional[str] = None
     tenderId: Optional[int] = None
     trancheId: Optional[int] = None
     vendorName: Optional[str] = None
     proofHash: Optional[str] = None
+    hash: Optional[str] = None
     claimedAmountInr: Optional[float] = None
+    amount: Optional[float] = None
     status: str = "PENDING_DONOR_ACK"
     timestamp: Optional[str] = None
     isRead: Optional[bool] = False
+    read: Optional[bool] = False
+    title: Optional[str] = None
+    description: Optional[str] = None
     evidenceTitle: Optional[str] = None
     fileName: Optional[str] = None
+
+
+class BlockTranchePayload(BaseModel):
+    tenderId: int
+    trancheId: int
+    blockedAmount: float
+    blockReason: str
+    attemptedHash: Optional[str] = None
+    invoiceNo: Optional[str] = None
+    vendorName: Optional[str] = None
+
+
+class TrancheAppealPayload(BaseModel):
+    tenderId: int
+    trancheId: int
+    reason: Optional[str] = None
+    appealReason: Optional[str] = None
+    hash: Optional[str] = None
+    invoiceNo: Optional[str] = None
+    frozenAmount: Optional[float] = None
+    vendorName: Optional[str] = None
+
+
+class ResolveAppealPayload(BaseModel):
+    tenderId: int
+    trancheId: int
+    decision: str
+    resolutionNote: Optional[str] = None
 
 class ProofHashPayload(BaseModel):
     hash: str
     tenderId: Optional[int] = None
+    trancheId: Optional[int] = None
     trancheIndex: Optional[int] = None
     vendorName: Optional[str] = None
     invoiceNo: Optional[str] = None
@@ -546,18 +590,194 @@ async def get_proof(hash_code: str):
 
 @app.post("/api/proof-hashes")
 async def save_proof(proof: ProofHashPayload, ctx: AuthContext = Depends(require_ngo_role)):
+    req_tender_id = proof.tenderId
+    req_tranche_id = proof.trancheId if proof.trancheId is not None else proof.trancheIndex
     dup = await find_duplicate_proof(
         hash_code=proof.hash,
         invoice_no=proof.invoiceNo,
         semantic_nullifier=proof.semanticNullifier,
     )
     if dup:
+        if is_same_tender_tranche(dup, req_tender_id, req_tranche_id):
+            return {
+                "success": True,
+                "verified": True,
+                "duplicate": False,
+                "idempotentSameTranche": True,
+                "message": (
+                    f"Proof already anchored for Tender #{req_tender_id}, Tranche #{req_tranche_id} "
+                    "— re-submission accepted without duplicate fault."
+                ),
+                "proof": dup,
+            }
+        orig_tender = dup.get("tenderId")
+        orig_tranche = dup.get("trancheId") if dup.get("trancheId") is not None else dup.get("trancheIndex")
+        block_reason = (
+            f"Cross-tranche duplicate fraud attempt blocked: invoice or proof hash was already anchored "
+            f"under Tender #{orig_tender}, Tranche #{orig_tranche}."
+        )
+        blocked_amt = float(proof.invoicedAmountInr or 0)
+        if req_tender_id is not None and req_tranche_id is not None:
+            await block_tranche_allocation(
+                tender_id=req_tender_id,
+                tranche_id=req_tranche_id,
+                blocked_amount=blocked_amt,
+                block_reason=block_reason,
+                attempted_hash=proof.hash,
+                invoice_no=proof.invoiceNo,
+                triggered_by=ctx.user_id,
+            )
+            await insert_notification({
+                "type": "FUND_BLOCKED",
+                "tenderId": int(req_tender_id),
+                "trancheId": int(req_tranche_id),
+                "amount": blocked_amt,
+                "claimedAmountInr": blocked_amt,
+                "hash": proof.hash,
+                "proofHash": proof.hash,
+                "vendorName": proof.vendorName,
+                "status": "FUND_BLOCKED",
+                "title": f"Fund Release Blocked: Tender #{req_tender_id} Tranche #{req_tranche_id}",
+                "description": block_reason,
+                "read": False,
+                "isRead": False,
+            })
         raise HTTPException(
             status_code=409,
-            detail="Duplicate invoice or proof hash detected: already anchored in verification registry.",
+            detail=block_reason,
         )
     saved = await insert_proof_hash(proof.dict())
-    return {"success": True, "proof": saved}
+    return {"success": True, "verified": True, "duplicate": False, "idempotentSameTranche": False, "proof": saved}
+
+
+@app.get("/api/tranches/blocked")
+async def list_blocked_tranches(tenderId: Optional[int] = None):
+    items = await get_blocked_tranches(tender_id=tenderId)
+    return {"success": True, "blockedTranches": items, "count": len(items)}
+
+
+@app.post("/api/tranches/block")
+async def block_tranche_endpoint(req: BlockTranchePayload, ctx: AuthContext = Depends(require_authenticated_user)):
+    blocked = await block_tranche_allocation(
+        tender_id=req.tenderId,
+        tranche_id=req.trancheId,
+        blocked_amount=req.blockedAmount,
+        block_reason=req.blockReason,
+        attempted_hash=req.attemptedHash,
+        invoice_no=req.invoiceNo,
+        triggered_by=ctx.user_id,
+    )
+    notif = await insert_notification({
+        "type": "FUND_BLOCKED",
+        "tenderId": int(req.tenderId),
+        "trancheId": int(req.trancheId),
+        "amount": float(req.blockedAmount),
+        "claimedAmountInr": float(req.blockedAmount),
+        "hash": req.attemptedHash,
+        "proofHash": req.attemptedHash,
+        "vendorName": req.vendorName,
+        "status": "FUND_BLOCKED",
+        "title": f"Tranche Frozen & Release Blocked: Tender #{req.tenderId} Tranche #{req.trancheId}",
+        "description": req.blockReason,
+        "read": False,
+        "isRead": False,
+    })
+    return {"success": True, "blockedTranche": blocked, "notification": notif}
+
+
+@app.get("/api/tranches/appeals")
+async def list_tranche_appeals(tenderId: Optional[int] = None):
+    appeals = await get_tranche_appeals(tender_id=tenderId)
+    return {"success": True, "appeals": appeals, "count": len(appeals)}
+
+
+@app.get("/api/tranches/fund-flow")
+async def get_tranche_fund_flow(tenderId: Optional[int] = None):
+    blocked = await get_blocked_tranches(tender_id=tenderId)
+    appeals = await get_tranche_appeals(tender_id=tenderId)
+    transfers = await get_fund_flow_transfers(tender_id=tenderId)
+    return {
+        "success": True,
+        "blockedTranches": blocked,
+        "appeals": appeals,
+        "transfers": transfers,
+    }
+
+
+@app.post("/api/tranches/appeal")
+async def create_tranche_appeal(req: TrancheAppealPayload, ctx: AuthContext = Depends(require_ngo_role)):
+    clean_reason = (req.appealReason or req.reason or "").strip()
+    if len(clean_reason) < 8:
+        raise HTTPException(
+            status_code=400,
+            detail="Appeal reason must be at least 8 characters explaining why the frozen funds should be released.",
+        )
+
+    appeal = await submit_tranche_appeal(
+        tender_id=req.tenderId,
+        tranche_id=req.trancheId,
+        reason=clean_reason,
+        submitted_by=ctx.user_id,
+        flagged_hash=req.hash,
+        invoice_no=req.invoiceNo,
+        frozen_amount=req.frozenAmount,
+    )
+
+    notif = await insert_notification({
+        "type": "TRANCHE_APPEAL",
+        "tenderId": int(req.tenderId),
+        "trancheId": int(req.trancheId),
+        "amount": float(appeal.get("frozenAmount") or req.frozenAmount or 0),
+        "claimedAmountInr": float(appeal.get("frozenAmount") or req.frozenAmount or 0),
+        "hash": appeal.get("hash") or req.hash,
+        "proofHash": appeal.get("hash") or req.hash,
+        "vendorName": req.vendorName,
+        "status": "PENDING_DONOR_REVIEW",
+        "title": f"NGO Appeal Submitted: Tender #{req.tenderId} Tranche #{req.trancheId}",
+        "description": clean_reason,
+        "read": False,
+        "isRead": False,
+    })
+
+    return {"success": True, "appeal": appeal, "notification": notif}
+
+
+@app.post("/api/tranches/appeal/resolve")
+async def resolve_appeal_endpoint(req: ResolveAppealPayload, ctx: AuthContext = Depends(require_donor_role)):
+    norm_dec = (req.decision or "").strip().upper()
+    if norm_dec not in ("APPROVE", "APPROVED", "UNFREEZE", "REJECT", "REJECTED", "KEEP_FROZEN"):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid appeal decision. Must be APPROVE or REJECT.",
+        )
+
+    res = await resolve_tranche_appeal(
+        tender_id=req.tenderId,
+        tranche_id=req.trancheId,
+        decision="APPROVE" if norm_dec in ("APPROVE", "APPROVED", "UNFREEZE") else "REJECT",
+        resolved_by=ctx.user_id,
+        resolution_note=req.resolutionNote,
+    )
+
+    is_approved = res["decision"] == "APPROVE"
+    notif = await insert_notification({
+        "type": "APPEAL_RESOLVED",
+        "tenderId": int(req.tenderId),
+        "trancheId": int(req.trancheId),
+        "amount": float((res.get("appeal") or {}).get("frozenAmount") or 0),
+        "hash": (res.get("appeal") or {}).get("hash"),
+        "status": "APPROVED_UNFROZEN" if is_approved else "REJECTED_KEEP_FROZEN",
+        "title": (
+            f"Appeal Approved & Tranche Unfrozen: Tender #{req.tenderId} Tranche #{req.trancheId}"
+            if is_approved
+            else f"Appeal Rejected (Remains Frozen): Tender #{req.tenderId} Tranche #{req.trancheId}"
+        ),
+        "description": (res.get("appeal") or {}).get("resolutionNote"),
+        "read": False,
+        "isRead": False,
+    })
+
+    return {"success": True, **res, "notification": notif}
 
 @app.post("/api/reset-demo")
 def reset_demo():
@@ -811,7 +1031,9 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
         try:
             body = await request.json()
             tender_id = int(body.get("tenderId", body.get("tender_id", tender_id)))
-            tranche_index = int(body.get("trancheIndex", body.get("tranche_index", tranche_index)))
+            tranche_index = int(
+                body.get("trancheId", body.get("tranche_id", body.get("trancheIndex", body.get("tranche_index", tranche_index))))
+            )
             vendor_name = str(body.get("vendorName", body.get("vendor_name", vendor_name)))
             invoice_no = str(body.get("invoiceNo", body.get("invoice_no", invoice_no)))
             invoiced_amount_inr = float(body.get("invoicedAmountInr", body.get("invoiced_amount", invoiced_amount_inr)))
@@ -827,8 +1049,13 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
             form = await request.form()
             if form.get("tenderId") or form.get("tender_id"):
                 tender_id = int(form.get("tenderId") or form.get("tender_id"))
-            if form.get("trancheIndex") or form.get("tranche_index"):
-                tranche_index = int(form.get("trancheIndex") or form.get("tranche_index"))
+            if form.get("trancheId") or form.get("tranche_id") or form.get("trancheIndex") or form.get("tranche_index"):
+                tranche_index = int(
+                    form.get("trancheId")
+                    or form.get("tranche_id")
+                    or form.get("trancheIndex")
+                    or form.get("tranche_index")
+                )
             if form.get("vendorName") or form.get("vendor_name"):
                 vendor_name = str(form.get("vendorName") or form.get("vendor_name"))
             if form.get("invoiceNo") or form.get("invoice_no"):
@@ -914,11 +1141,104 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
         invoice_no=invoice_no,
         semantic_nullifier=nullifier,
     )
-    if duplicate_record or nullifier in GLOBAL_NULLIFIER_REGISTRY:
+    scope_match = GLOBAL_NULLIFIER_SCOPE.get(nullifier)
+    in_registry = bool(duplicate_record) or (nullifier in GLOBAL_NULLIFIER_REGISTRY)
+
+    if in_registry:
+        same_tranche = (
+            is_same_tender_tranche(duplicate_record, tender_id, tranche_index)
+            if duplicate_record
+            else (
+                scope_match is not None
+                and scope_match.get("tenderId") == tender_id
+                and scope_match.get("trancheId") == tranche_index
+            )
+        )
+        if same_tranche:
+            anchored_verdict = (duplicate_record or {}).get("verdict", "APPROVED")
+            return {
+                "success": True,
+                "verified": True,
+                "duplicate": False,
+                "idempotentSameTranche": True,
+                "message": (
+                    f"Proof already anchored for Tender #{tender_id}, Tranche #{tranche_index} "
+                    "— re-submission accepted without duplicate fault."
+                ),
+                "workProofHash": (duplicate_record or {}).get("hash", work_proof_hash),
+                "tenderId": tender_id,
+                "trancheId": tranche_index,
+                "trancheIndex": tranche_index,
+                "invoicedAmountInr": invoiced_amount_inr,
+                "vendorName": vendor_name,
+                "invoiceNo": invoice_no,
+                "extractedOcrText": extracted_text[:200],
+                "isTampered": is_tampered,
+                "elaScore": ela_score,
+                "elaHeatmapBase64": ela_b64,
+                "semanticNullifier": nullifier,
+                "merkleRoot": merkle_root,
+                "verdict": anchored_verdict,
+                "failureReason": None,
+                "merkleLeaves": leaves,
+            }
+
+        orig_tender = (
+            (duplicate_record or {}).get("tenderId")
+            if duplicate_record
+            else (scope_match or {}).get("tenderId")
+        )
+        orig_tranche = (
+            (
+                duplicate_record.get("trancheId")
+                if duplicate_record and duplicate_record.get("trancheId") is not None
+                else duplicate_record.get("trancheIndex")
+            )
+            if duplicate_record
+            else (scope_match or {}).get("trancheId")
+        )
+        origin_desc = (
+            f"Tender #{orig_tender}, Tranche #{orig_tranche}"
+            if orig_tender is not None and orig_tranche is not None
+            else str(GLOBAL_NULLIFIER_REGISTRY.get(nullifier) or "an earlier verification record")
+        )
+        block_reason = f"Cross-tranche duplicate fraud attempt blocked: proof/invoice was already anchored under {origin_desc}."
+        blocked_record = await block_tranche_allocation(
+            tender_id=tender_id,
+            tranche_id=tranche_index,
+            blocked_amount=invoiced_amount_inr,
+            block_reason=block_reason,
+            attempted_hash=work_proof_hash,
+            invoice_no=invoice_no,
+            triggered_by=ctx.user_id,
+        )
+        notif_record = await insert_notification({
+            "type": "FUND_BLOCKED",
+            "tenderId": int(tender_id),
+            "trancheId": int(tranche_index),
+            "amount": float(invoiced_amount_inr),
+            "claimedAmountInr": float(invoiced_amount_inr),
+            "hash": work_proof_hash,
+            "proofHash": work_proof_hash,
+            "vendorName": vendor_name,
+            "status": "FUND_BLOCKED",
+            "title": f"Fund Release Blocked: Tender #{tender_id} Tranche #{tranche_index}",
+            "description": block_reason,
+            "read": False,
+            "isRead": False,
+        })
         raise HTTPException(
             status_code=409,
             detail={
-                "error": "Duplicate invoice or proof hash blocked by backend registry.",
+                "error": block_reason,
+                "duplicate": True,
+                "status": "BLOCKED",
+                "blockedAmount": float(invoiced_amount_inr),
+                "blockReason": block_reason,
+                "blockedTranche": blocked_record,
+                "notification": notif_record,
+                "originalTenderId": orig_tender,
+                "originalTrancheId": orig_tranche,
                 "invoiceNo": invoice_no,
                 "workProofHash": work_proof_hash,
                 "semanticNullifier": nullifier,
@@ -939,6 +1259,7 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
     await insert_proof_hash({
         "hash": work_proof_hash,
         "tenderId": tender_id,
+        "trancheId": tranche_index,
         "trancheIndex": tranche_index,
         "vendorName": vendor_name,
         "invoiceNo": invoice_no,
@@ -952,11 +1273,16 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
 
     if not is_tampered and not is_over_budget:
         GLOBAL_NULLIFIER_REGISTRY[nullifier] = f"Tender #{tender_id} Tranche #{tranche_index} ({invoice_no})"
+        GLOBAL_NULLIFIER_SCOPE[nullifier] = {"tenderId": tender_id, "trancheId": tranche_index}
 
     return {
         "success": not is_tampered and not is_over_budget,
+        "verified": not is_tampered and not is_over_budget,
+        "duplicate": False,
+        "idempotentSameTranche": False,
         "workProofHash": work_proof_hash,
         "tenderId": tender_id,
+        "trancheId": tranche_index,
         "trancheIndex": tranche_index,
         "invoicedAmountInr": invoiced_amount_inr,
         "vendorName": vendor_name,

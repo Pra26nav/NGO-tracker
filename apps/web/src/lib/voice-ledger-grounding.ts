@@ -1,5 +1,5 @@
 import { LedgerContextValue } from "@/context/ledger-context";
-import { ethToInr, formatInr } from "@/lib/currency";
+import { ethToInrRaw, formatInr } from "@/lib/currency";
 
 export const OUT_OF_SCOPE_RESPONSE =
   "I only have access to The Black Hole Ledger records and workflows, and that information is not in your ledger.";
@@ -43,9 +43,9 @@ export function buildTranchesAndHashesToolData(ledger: LedgerContextValue) {
   return {
     escrowStatus: ledger.escrowStatus,
     frozenReason: ledger.frozenReason || null,
-    vaultBalanceInr: ethToInr(ledger.vaultBalance),
-    totalDonatedInr: ethToInr(ledger.totalDonated),
-    releasedAmountInr: ethToInr(ledger.releasedAmount),
+    vaultBalanceInr: ethToInrRaw(ledger.vaultBalance),
+    totalDonatedInr: ethToInrRaw(ledger.totalDonated),
+    releasedAmountInr: ethToInrRaw(ledger.releasedAmount),
     totalTranches: (ledger.tranches || []).length,
     duplicateBlockCount: Math.max(duplicateBlockedFromProofs, duplicateBlockedFromHashLedger),
     anchoredUniqueProofCount: Object.keys(ledger.usedProofHashes || {}).length,

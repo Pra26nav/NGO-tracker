@@ -19,7 +19,8 @@ import {
 
 export default function DashboardPage() {
   const ledger = useLedger();
-  const { fundedProjects } = ledger;
+  const { fundedProjects, blockedTranches } = ledger;
+  const blockedList = Object.values(blockedTranches || {});
 
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
 
@@ -83,6 +84,41 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+
+        {/* ── Blocked Tranche Allocations Alert (if any) ─────────── */}
+        {blockedList.length > 0 && (
+          <div className="card-brutal p-4 sm:p-5 rounded-2xl border-2 border-red-700 bg-red-50 text-red-950 shadow-brutal flex flex-col gap-3 font-mono text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-heading font-black text-sm uppercase text-red-950">
+                🚫 BLOCKED ESCROW ALLOCATIONS ({blockedList.length})
+              </span>
+              <span className="px-2 py-0.5 rounded border border-red-800 bg-red-700 text-white text-[10px] font-black uppercase">
+                TOTAL BLOCKED: ₹
+                {blockedList
+                  .reduce((sum, b) => sum + (b.blockedAmount || 0), 0)
+                  .toLocaleString("en-IN")}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {blockedList.map((b) => (
+                <div
+                  key={b.key}
+                  className="p-3 rounded-xl border-2 border-red-600 bg-white flex flex-col gap-1"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-red-950">
+                      Tender #{b.tenderId} · Tranche #{b.trancheId}
+                    </span>
+                    <span className="px-2 py-0.5 rounded border border-red-800 bg-red-200 text-red-950 font-black text-[10px]">
+                      BLOCKED · ₹{(b.blockedAmount || 0).toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-red-900">{b.blockReason}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* ── Main Dashboard Content: Empty vs Populated State ───── */}
         {fundedProjects.length === 0 ? (
