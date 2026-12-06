@@ -1,9 +1,15 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, Suspense } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useLedger, HashLedgerEntry } from "@/context/ledger-context";
 import { formatInr } from "@/lib/currency";
+import {
+  SEMANTIC_BADGE_CLASSES,
+  SEMANTIC_SOFT_BADGE_CLASSES,
+  getLedgerStatusSemanticState,
+} from "@/lib/semantic-colors";
 import {
   Hash,
   Copy,
@@ -22,23 +28,53 @@ import {
   CheckCircle2,
   AlertTriangle,
   ArrowRight,
+  ArrowLeft,
   Landmark,
   Layers,
+  ChevronDown,
+  ChevronUp,
+  Activity,
+  Scale,
+  FolderKanban,
 } from "lucide-react";
 
-export default function TransactionHistoryPage() {
+function TransactionHistoryContent() {
+  const searchParams = useSearchParams();
   const ledger = useLedger();
-  const { hashLedgerEntries } = ledger;
+  const { hashLedgerEntries, isNgoView } = ledger;
 
   // Filter States
   const [selectedPurpose, setSelectedPurpose] = useState<string>("ALL");
   const [selectedDate, setSelectedDate] = useState<string>("ALL");
   const [selectedNgo, setSelectedNgo] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [showFilters, setShowFilters] = useState<boolean>(false);
 
   // Selected Transaction for Live Hashing Inspection Window
   const [selectedTxId, setSelectedTxId] = useState<string>("");
   const [copiedHash, setCopiedHash] = useState<boolean>(false);
+
+  // Hydrate initial selection / filter from URL query params (?hash=...&purpose=...)
+  useEffect(() => {
+    const paramHash = searchParams.get("hash");
+    const paramPurpose = searchParams.get("purpose");
+    if (paramHash) {
+      const normalized = paramHash.trim().toLowerCase();
+      const matched = hashLedgerEntries.find(
+        (e) => e.hash.toLowerCase() === normalized || e.hash.toLowerCase().includes(normalized)
+      );
+      if (matched) {
+        setSelectedTxId(matched.id);
+      } else {
+        setSearchQuery(paramHash);
+        setShowFilters(true);
+      }
+    }
+    if (paramPurpose) {
+      setSearchQuery(paramPurpose);
+      setShowFilters(true);
+    }
+  }, [searchParams, hashLedgerEntries]);
 
   // Dynamic Options Extracted from Real Ledger Entries
   const purposes = useMemo(() => {
@@ -140,17 +176,35 @@ export default function TransactionHistoryPage() {
             <span className="text-black uppercase truncate">TRANSACTION HISTORY &amp; LIVE HASHING</span>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+          <div className="flex items-center gap-2 sm:gap-2.5 flex-wrap">
             <div className="flex items-center gap-1.5 sm:gap-2 px-2.5 py-1 rounded-md border-2 border-black bg-emerald-100 font-mono text-[10px] sm:text-[11px] font-black shadow-brutal-2xs">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse border border-black shrink-0" />
-              <span>LIVE HASHING STREAM ({hashLedgerEntries.length} LOGS)</span>
+              <span>LIVE HASHING ({hashLedgerEntries.length})</span>
             </div>
             <Link
-              href="/flow-tracer"
-              className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-md border-2 border-black bg-white hover:bg-neutral-100 font-heading font-black text-xs uppercase shadow-brutal-2xs transition-all hover:translate-x-[1px]"
+              href="/projects?view=TESTBED"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-md border-2 border-black bg-primary hover:bg-primary-hover font-heading font-black text-[11px] uppercase shadow-brutal-2xs transition-all"
             >
-              <span>FLOW TRACER</span>
-              <ArrowRight className="w-3.5 h-3.5 text-black" />
+              <ArrowLeft className="w-3.5 h-3.5 text-black" />
+              <span>{isNgoView ? "Proofs & Appeals" : "Projects & Tranches"}</span>
+            </Link>
+            <Link
+              href="/reconciliation"
+              className="hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-md border-2 border-black bg-white hover:bg-neutral-100 font-heading font-black text-[11px] uppercase shadow-brutal-2xs transition-all"
+            >
+              <Scale className="w-3.5 h-3.5 text-black" />
+              <span>Audit &amp; PDF</span>
+            </Link>
+            <Link
+              href={
+                activeTx
+                  ? `/flow-tracer?hash=${encodeURIComponent(activeTx.hash)}`
+                  : "/flow-tracer"
+              }
+              className="flex items-center gap-1 px-2.5 py-1 rounded-md border-2 border-black bg-charcoal hover:bg-black text-primary font-heading font-black text-[11px] uppercase shadow-brutal-2xs transition-all"
+            >
+              <span>Flow Tracer</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           </div>
         </div>
@@ -194,12 +248,29 @@ export default function TransactionHistoryPage() {
               </div>
             </div>
           </div>
+
+          {/* Semantic State Legend */}
+          <div className="mt-4 pt-3 border-t border-black/15 flex flex-wrap items-center gap-2 font-mono text-[10px]">
+            <span className="font-black uppercase text-black/60 mr-1">STATE PALETTE:</span>
+            <span className={`px-2 py-0.5 rounded border font-black uppercase ${SEMANTIC_SOFT_BADGE_CLASSES.VERIFIED_FLOW}`}>
+              ● EMERALD: DEPOSITS / VERIFIED / DISBURSED
+            </span>
+            <span className={`px-2 py-0.5 rounded border font-black uppercase ${SEMANTIC_SOFT_BADGE_CLASSES.ACTIVE_ESCROW}`}>
+              ● AMBER: ACTIVE VAULT / MILESTONE
+            </span>
+            <span className={`px-2 py-0.5 rounded border font-black uppercase ${SEMANTIC_SOFT_BADGE_CLASSES.BLOCKED_ALERT}`}>
+              ● CRIMSON: DUPLICATE / FROZEN HOLD
+            </span>
+            <span className={`px-2 py-0.5 rounded border font-black uppercase ${SEMANTIC_SOFT_BADGE_CLASSES.APPEAL_REVIEW}`}>
+              ● COBALT: REPORT APPEAL / REVIEW
+            </span>
+          </div>
         </div>
 
-        {/* ── Multi-Filter Control Console ────────────────────────── */}
-        <div className="bg-white border-2 border-black rounded-xl p-4 sm:p-5 shadow-brutal flex flex-col gap-4">
-          <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b-2 border-black/10">
-            <div className="flex items-center gap-2">
+        {/* ── Multi-Filter Control Console (Collapsible to prevent stack bloat) ── */}
+        <div className="bg-white border-2 border-black rounded-xl p-4 shadow-brutal flex flex-col gap-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <Filter className="w-4 h-4 text-black" />
               <span className="font-heading font-black text-xs uppercase tracking-tight text-black">
                 TRANSACTION FILTERS
@@ -207,21 +278,41 @@ export default function TransactionHistoryPage() {
               <span className="text-[10px] font-mono px-2 py-0.5 rounded-full border border-black bg-neutral-100 font-bold">
                 Showing {filteredEntries.length} of {hashLedgerEntries.length}
               </span>
+              {hasActiveFilters && (
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded border border-black bg-amber-100 font-black uppercase">
+                  Filtered
+                </span>
+              )}
             </div>
 
-            {hasActiveFilters && (
+            <div className="flex items-center gap-2">
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded border-2 border-black bg-neutral-100 hover:bg-neutral-200 font-mono text-[11px] font-black text-black cursor-pointer shadow-brutal-2xs transition-all"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>RESET</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={handleResetFilters}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded border-2 border-black bg-neutral-100 hover:bg-neutral-200 font-mono text-[11px] font-black text-black cursor-pointer shadow-brutal-2xs transition-all"
+                onClick={() => setShowFilters((v) => !v)}
+                className="flex items-center gap-1.5 px-3 py-1 rounded border-2 border-black bg-white hover:bg-neutral-100 font-heading font-black text-[11px] uppercase cursor-pointer shadow-brutal-2xs transition-all"
               >
-                <RefreshCw className="w-3 h-3" />
-                <span>RESET ALL FILTERS</span>
+                <span>{showFilters ? "Hide Filters" : "Filter & Search"}</span>
+                {showFilters ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
               </button>
-            )}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {showFilters && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3 border-t-2 border-black/10">
             {/* 1. Purpose Dropdown */}
             <div className="flex flex-col gap-1">
               <label className="text-[10px] font-mono font-black uppercase text-black/70 flex items-center gap-1.5">
@@ -307,7 +398,8 @@ export default function TransactionHistoryPage() {
                 )}
               </div>
             </div>
-          </div>
+            </div>
+          )}
         </div>
 
         {/* ── Live Transaction-Hashing Inspection Window ───────────── */}
@@ -441,12 +533,8 @@ export default function TransactionHistoryPage() {
                   <div className="flex items-center justify-between text-black/60 mb-1">
                     <span className="text-[10px] font-mono font-bold uppercase">AMOUNT (INR)</span>
                     <span
-                      className={`px-1.5 py-0.5 rounded border border-black font-mono text-[9px] font-black uppercase ${
-                        activeTx.status === "SETTLED"
-                          ? "bg-emerald-300 text-emerald-950"
-                          : activeTx.status === "DISBURSED"
-                          ? "bg-sky-300 text-sky-950"
-                          : "bg-red-400 text-white"
+                      className={`px-1.5 py-0.5 rounded border font-mono text-[9px] font-black uppercase ${
+                        SEMANTIC_BADGE_CLASSES[getLedgerStatusSemanticState(activeTx.status)]
                       }`}
                     >
                       {activeTx.status}
@@ -478,6 +566,37 @@ export default function TransactionHistoryPage() {
                     <span className="font-bold text-black font-mono">{activeTx.utrNumber}</span>
                   </div>
                 )}
+              </div>
+
+              {/* Contextual Next-Step Actions for Active Transaction */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/15 font-mono">
+                <span className="text-[10px] font-bold uppercase text-black/60">
+                  NEXT WORKFLOW STEP ({isNgoView ? "NGO COMPLIANCE" : "DONOR AUDIT"}):
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link
+                    href={`/flow-tracer?hash=${encodeURIComponent(activeTx.hash)}`}
+                    className="btn-brutal px-3 py-1.5 rounded-lg border-2 border-black bg-charcoal hover:bg-black text-primary font-heading font-black text-[11px] uppercase shadow-brutal-2xs inline-flex items-center gap-1.5 transition-all"
+                  >
+                    <Activity className="w-3.5 h-3.5" />
+                    <span>Inspect Hash in Flow Tracer</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </Link>
+                  <Link
+                    href="/reconciliation"
+                    className="btn-brutal px-3 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-[11px] uppercase shadow-brutal-2xs inline-flex items-center gap-1.5 transition-all"
+                  >
+                    <Scale className="w-3.5 h-3.5" />
+                    <span>Cross-Check Forensic PDF</span>
+                  </Link>
+                  <Link
+                    href="/projects?view=TESTBED"
+                    className="btn-brutal px-3 py-1.5 rounded-lg border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-[11px] uppercase shadow-brutal-2xs inline-flex items-center gap-1.5 transition-all"
+                  >
+                    <FolderKanban className="w-3.5 h-3.5" />
+                    <span>{isNgoView ? "Return to Proof Upload" : "Open Escrow Testbed"}</span>
+                  </Link>
+                </div>
               </div>
             </div>
           ) : (
@@ -545,13 +664,20 @@ export default function TransactionHistoryPage() {
                 <tbody className="divide-y-2 divide-neutral-200">
                   {filteredEntries.map((entry) => {
                     const isSelected = activeTx?.id === entry.id;
+                    const entrySemantic = getLedgerStatusSemanticState(entry.status);
                     return (
                       <tr
                         key={entry.id}
                         onClick={() => setSelectedTxId(entry.id)}
                         className={`transition-all cursor-pointer ${
                           isSelected
-                            ? "bg-primary/20 font-bold"
+                            ? entrySemantic === "BLOCKED_ALERT"
+                              ? "bg-red-100/80 font-bold"
+                              : entrySemantic === "VERIFIED_FLOW"
+                              ? "bg-emerald-100/70 font-bold"
+                              : "bg-amber-100/80 font-bold"
+                            : entrySemantic === "BLOCKED_ALERT"
+                            ? "bg-red-50/60 hover:bg-red-100/60"
                             : "hover:bg-neutral-50"
                         }`}
                       >
@@ -592,12 +718,8 @@ export default function TransactionHistoryPage() {
                         {/* Status */}
                         <td className="py-3 px-3 whitespace-nowrap">
                           <span
-                            className={`px-2 py-0.5 rounded border border-black text-[9px] font-black uppercase ${
-                              entry.status === "SETTLED"
-                                ? "bg-emerald-300 text-emerald-950"
-                                : entry.status === "DISBURSED"
-                                ? "bg-sky-300 text-sky-950"
-                                : "bg-red-400 text-white"
+                            className={`px-2 py-0.5 rounded border text-[9px] font-black uppercase ${
+                              SEMANTIC_BADGE_CLASSES[entrySemantic]
                             }`}
                           >
                             {entry.status}
@@ -652,5 +774,19 @@ export default function TransactionHistoryPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function TransactionHistoryPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-[#FDFBF7] flex items-center justify-center font-mono text-xs font-bold uppercase text-black/70">
+          Loading Transaction &amp; Hash Stream...
+        </div>
+      }
+    >
+      <TransactionHistoryContent />
+    </Suspense>
   );
 }

@@ -7,10 +7,16 @@ import { useLedger, LedgerTransaction } from "@/context/ledger-context";
 import { ethToInr, formatInr } from "@/lib/currency";
 import { BankHashLedgerModal } from "@/components/BankHashLedgerModal";
 import {
+  SEMANTIC_BADGE_CLASSES,
+  SEMANTIC_SOFT_BADGE_CLASSES,
+  SEMANTIC_BUTTON_CLASSES,
+} from "@/lib/semantic-colors";
+import {
   ShieldAlert,
   ShieldCheck,
   Lock,
   ArrowRight,
+  ArrowLeft,
   ExternalLink,
   Search,
   Check,
@@ -30,6 +36,8 @@ import {
   Clock,
   Sparkles,
   Hash,
+  FolderKanban,
+  Scale,
 } from "lucide-react";
 
 interface ProofDetail {
@@ -175,6 +183,21 @@ function FlowTracerInner() {
   const ledger = useLedger();
   const searchParams = useSearchParams();
   const txQuery = searchParams.get("tx");
+  const tenderParam = searchParams.get("tender");
+  const trancheParam = searchParams.get("tranche");
+  const hashParam = searchParams.get("hash");
+
+  const activeBlockedContext = useMemo(() => {
+    if (!tenderParam || !trancheParam) return null;
+    const key = `${tenderParam}-${trancheParam}`;
+    return ledger.blockedTranches?.[key] || null;
+  }, [tenderParam, trancheParam, ledger.blockedTranches]);
+
+  const activeAppealContext = useMemo(() => {
+    if (!tenderParam || !trancheParam) return null;
+    const key = `${tenderParam}-${trancheParam}`;
+    return ledger.trancheAppeals?.[key] || null;
+  }, [tenderParam, trancheParam, ledger.trancheAppeals]);
 
   const [isSkimming, setIsSkimming] = useState<boolean>(false);
   const [selectedHop, setSelectedHop] = useState<number>(1);
@@ -818,12 +841,40 @@ function FlowTracerInner() {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
+              <Link
+                href={
+                  tenderParam
+                    ? `/projects?tender=${tenderParam}&view=TESTBED${trancheParam ? `&tranche=${trancheParam}` : ""}`
+                    : "/projects?view=TESTBED"
+                }
+                className="btn-brutal bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-2xs"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{ledger.isNgoView ? "Projects & Proofs" : "Projects & Tranches"}</span>
+              </Link>
+
+              <Link
+                href={hashParam ? `/transactions?hash=${encodeURIComponent(hashParam)}` : "/transactions"}
+                className="btn-brutal bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-2xs"
+              >
+                <Hash className="w-3.5 h-3.5" />
+                <span>Hashes &amp; Alerts</span>
+              </Link>
+
+              <Link
+                href="/reconciliation"
+                className="btn-brutal bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase hidden sm:flex items-center gap-1.5 shadow-brutal-2xs"
+              >
+                <Scale className="w-3.5 h-3.5" />
+                <span>Audit PDF</span>
+              </Link>
+
               <button
                 onClick={() => setStatementModalOpen(true)}
                 className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs"
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>BANK HASH STATEMENT & PDF</span>
+                <span>BANK HASH STATEMENT</span>
               </button>
 
               <button
@@ -845,6 +896,102 @@ function FlowTracerInner() {
             </p>
           </div>
         </div>
+
+        {/* ── CONTEXTUAL ROUTE HANDOFF BANNER (WHEN LINKED FROM PROJECTS / DASHBOARD / TRANSACTIONS) ── */}
+        {(tenderParam || trancheParam || hashParam) && (() => {
+          const isAppealPendingCtx =
+            activeAppealContext?.status === "APPEAL_PENDING" ||
+            activeAppealContext?.status === "PENDING_DONOR_REVIEW";
+          const bannerTone = activeBlockedContext
+            ? isAppealPendingCtx
+              ? "border-blue-700 bg-blue-50"
+              : "border-red-700 bg-red-50"
+            : "border-amber-600 bg-amber-50";
+          return (
+          <div className={`card-brutal p-4 rounded-xl border-2 shadow-brutal-sm flex flex-wrap items-center justify-between gap-3 font-mono text-xs ${bannerTone}`}>
+            <div className="flex flex-col gap-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="bg-charcoal text-primary px-2 py-0.5 rounded border border-black font-black text-[10px] uppercase">
+                  FILTERED ESCROW CONTEXT
+                </span>
+                {tenderParam && (
+                  <span className="px-2 py-0.5 rounded border border-black bg-white font-black text-[10px] uppercase">
+                    TENDER #{tenderParam}
+                  </span>
+                )}
+                {trancheParam && (
+                  <span className="px-2 py-0.5 rounded border border-black bg-white font-black text-[10px] uppercase">
+                    TRANCHE #{trancheParam}
+                  </span>
+                )}
+                {activeBlockedContext && (
+                  <span
+                    className={`px-2 py-0.5 rounded border font-black text-[10px] uppercase ${
+                      isAppealPendingCtx
+                        ? SEMANTIC_BADGE_CLASSES.APPEAL_REVIEW
+                        : SEMANTIC_BADGE_CLASSES.BLOCKED_ALERT
+                    }`}
+                  >
+                    {isAppealPendingCtx ? "APPEAL_PENDING" : "FROZEN"} · ₹
+                    {(activeBlockedContext.frozenAmount || activeBlockedContext.blockedAmount || 0).toLocaleString("en-IN")}
+                  </span>
+                )}
+              </div>
+              {hashParam && (
+                <span className="text-[11px] font-bold text-black/80 truncate max-w-2xl">
+                  Linked Hash: <span className="font-black text-black">{hashParam}</span>
+                </span>
+              )}
+              {activeBlockedContext?.blockReason && (
+                <span className="text-[11px] text-red-900 font-semibold">
+                  Hold Reason: {activeBlockedContext.blockReason}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={
+                  tenderParam
+                    ? `/projects?tender=${tenderParam}&view=TESTBED${trancheParam ? `&tranche=${trancheParam}` : ""}`
+                    : "/projects?view=TESTBED"
+                }
+                className={`btn-brutal px-3 py-1.5 rounded-lg border-2 font-heading font-black text-[11px] uppercase inline-flex items-center gap-1 shadow-brutal-2xs ${
+                  activeBlockedContext
+                    ? SEMANTIC_BUTTON_CLASSES.APPEAL_REVIEW
+                    : SEMANTIC_BUTTON_CLASSES.ACTIVE_ESCROW
+                }`}
+              >
+                <FolderKanban className="w-3.5 h-3.5" />
+                <span>
+                  {ledger.isNgoView
+                    ? activeBlockedContext
+                      ? isAppealPendingCtx
+                        ? "View Pending Appeal"
+                        : "Open Tranche & REPORT Appeal"
+                      : "Manage Tranche Proof"
+                    : activeBlockedContext
+                    ? "Review & Unfreeze Tranche"
+                    : "Inspect Tender Tranches"}
+                </span>
+              </Link>
+              <Link
+                href={hashParam ? `/transactions?hash=${encodeURIComponent(hashParam)}` : "/transactions"}
+                className="btn-brutal px-3 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-[11px] uppercase inline-flex items-center gap-1 shadow-brutal-2xs"
+              >
+                <Hash className="w-3.5 h-3.5" />
+                <span>Verify Hash</span>
+              </Link>
+              <Link
+                href="/flow-tracer"
+                className="px-2.5 py-1.5 rounded-lg border border-black bg-white/80 hover:bg-white text-black font-bold text-[10px] uppercase"
+              >
+                Reset Context
+              </Link>
+            </div>
+          </div>
+          );
+        })()}
 
         {/* ── USER CONTRIBUTION LIVE TRACER BANNER (WHEN ACTIVE) ── */}
         {userDonationTx && (
@@ -1110,7 +1257,7 @@ function FlowTracerInner() {
                       </div>
 
                       {/* Middle / Right: Quorum & INR Cap Badge */}
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex items-center gap-2.5 shrink-0">
                         <div className="text-right hidden sm:block">
                           <div className="text-[10px] font-mono font-bold text-black/80">
                             {cp.quorum}
@@ -1120,7 +1267,11 @@ function FlowTracerInner() {
                           </div>
                         </div>
 
-                        <div className="font-mono font-black text-xs bg-white border-2 border-black px-2.5 py-1 rounded-lg shadow-brutal-xs text-black whitespace-nowrap">
+                        <span className={`font-mono font-black text-[9px] px-1.5 py-0.5 rounded border uppercase hidden md:inline ${SEMANTIC_SOFT_BADGE_CLASSES.VERIFIED_FLOW}`}>
+                          {cp.status}
+                        </span>
+
+                        <div className="font-mono font-black text-xs bg-emerald-50 border-2 border-emerald-700 px-2.5 py-1 rounded-lg shadow-brutal-xs text-emerald-950 whitespace-nowrap">
                           {formatInr(cp.capInr)}
                         </div>
                       </div>
@@ -1232,19 +1383,22 @@ function FlowTracerInner() {
                       <div className="flex flex-col items-end gap-0.5 shrink-0">
                         {m.isMisuse ? (
                           <div className="flex flex-col items-end">
-                            <span className="font-mono font-black text-xs bg-brutal-red text-white border-2 border-black px-2.5 py-1 rounded-lg shadow-brutal-xs whitespace-nowrap animate-pulse">
+                            <span className={`font-mono font-black text-xs border-2 border-black px-2.5 py-1 rounded-lg shadow-brutal-xs whitespace-nowrap animate-pulse ${SEMANTIC_BADGE_CLASSES.BLOCKED_ALERT}`}>
                               {formatInr(m.amountInr)} • AUTO-FROZEN
                             </span>
                             {m.reasonTag && (
-                              <span className="text-[10px] font-mono font-extrabold text-brutal-red tracking-tight mt-0.5">
+                              <span className="text-[10px] font-mono font-extrabold text-red-700 tracking-tight mt-0.5">
                                 ⚠️ {m.reasonTag}
                               </span>
                             )}
                           </div>
                         ) : (
-                          <span className="font-mono font-black text-xs bg-emerald-50 text-emerald-900 border-2 border-black px-2.5 py-1 rounded-lg shadow-brutal-xs whitespace-nowrap flex items-center gap-1.5">
+                          <span className={`font-mono font-black text-xs border-2 px-2.5 py-1 rounded-lg shadow-brutal-xs whitespace-nowrap flex items-center gap-1.5 ${SEMANTIC_SOFT_BADGE_CLASSES.VERIFIED_FLOW}`}>
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                            <span>{formatInr(m.amountInr)} • VERIFIED</span>
+                            <span>
+                              {formatInr(m.amountInr)} •{" "}
+                              {m.type === "VERIFIED_DEPOSIT" ? "DEPOSIT VERIFIED" : "DISBURSED"}
+                            </span>
                           </span>
                         )}
                       </div>
@@ -1282,48 +1436,77 @@ function FlowTracerInner() {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-                {hops.map((hop) => {
+                {hops.map((hop, idx) => {
                   const isSelected = selectedHop === hop.hopNumber;
-                  const isFlagged = hop.status === "FLAGGED_SKIMMING" || hop.status === "DEFICIT_WARNING";
+                  const isFlagged =
+                    hop.status === "FLAGGED_SKIMMING" ||
+                    hop.status === "DEFICIT_WARNING" ||
+                    hop.status === "FROZEN_TRUNCATED";
+                  const isEscrowVaultHop = !isFlagged && (hop.hopNumber === 2 || hop.hopNumber === 4);
 
                   return (
-                    <div
-                      key={hop.id}
-                      onClick={() => setSelectedHop(hop.hopNumber)}
-                      className={`border-2 border-black rounded-xl p-4 flex flex-col justify-between gap-3 cursor-pointer transition-all shadow-brutal-sm hover:translate-x-[2px] hover:translate-y-[2px] ${
-                        isFlagged
-                          ? "bg-brutal-red text-white"
-                          : isSelected
-                          ? "bg-primary text-black"
-                          : "bg-white text-black"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between text-[10px] font-mono font-bold">
-                        <span className="bg-charcoal text-white px-2 py-0.5 rounded border border-black">
-                          HOP 0{hop.hopNumber}
-                        </span>
-                        <span className={`px-2 py-0.5 rounded border border-black font-extrabold ${
-                          isFlagged ? "bg-white text-brutal-red" : "bg-sage text-black"
-                        }`}>
-                          {hop.badge}
-                        </span>
-                      </div>
+                    <div key={hop.id} className="relative flex flex-col">
+                      {idx < hops.length - 1 && (
+                        <div
+                          className={`hidden md:flex items-center justify-center absolute -right-3 top-1/2 -translate-y-1/2 z-10 w-5 h-5 rounded-full border-2 border-black text-[10px] font-black shadow-brutal-2xs ${
+                            isFlagged
+                              ? "bg-red-700 text-white"
+                              : isEscrowVaultHop
+                              ? "bg-amber-300 text-black"
+                              : "bg-emerald-300 text-emerald-950"
+                          }`}
+                          aria-hidden="true"
+                        >
+                          →
+                        </div>
+                      )}
+                      <div
+                        onClick={() => setSelectedHop(hop.hopNumber)}
+                        className={`h-full border-2 border-black rounded-xl p-4 flex flex-col justify-between gap-3 cursor-pointer transition-all shadow-brutal-sm hover:translate-x-[2px] hover:translate-y-[2px] ${
+                          isFlagged
+                            ? "bg-brutal-red text-white"
+                            : isSelected
+                            ? isEscrowVaultHop
+                              ? "bg-amber-200 text-black"
+                              : "bg-emerald-100 text-emerald-950"
+                            : isEscrowVaultHop
+                            ? "bg-amber-50/70 text-black"
+                            : "bg-emerald-50/60 text-black"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between text-[10px] font-mono font-bold">
+                          <span className="bg-charcoal text-white px-2 py-0.5 rounded border border-black">
+                            HOP 0{hop.hopNumber}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded border font-extrabold ${
+                              isFlagged
+                                ? "bg-white text-brutal-red border-black"
+                                : isEscrowVaultHop
+                                ? SEMANTIC_BADGE_CLASSES.ACTIVE_ESCROW
+                                : SEMANTIC_BADGE_CLASSES.VERIFIED_FLOW
+                            }`}
+                          >
+                            {hop.badge}
+                          </span>
+                        </div>
 
-                      <div className="flex flex-col gap-1">
-                        <div className="font-heading font-black text-sm uppercase leading-tight">
-                          {hop.title}
+                        <div className="flex flex-col gap-1">
+                          <div className="font-heading font-black text-sm uppercase leading-tight">
+                            {hop.title}
+                          </div>
+                          <div className="font-heading font-black text-lg pt-1">
+                            {hop.primaryValue}
+                          </div>
+                          <div className="font-mono text-[11px] opacity-80 leading-tight">
+                            {hop.secondaryValue}
+                          </div>
                         </div>
-                        <div className="font-heading font-black text-lg pt-1">
-                          {hop.primaryValue}
-                        </div>
-                        <div className="font-mono text-[11px] opacity-80 leading-tight">
-                          {hop.secondaryValue}
-                        </div>
-                      </div>
 
-                      <div className="border-t border-black/20 pt-2 flex items-center justify-between text-[10px] font-mono font-bold">
-                        <span>{isSelected ? "● SELECTED" : "CLICK TO VIEW"}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
+                        <div className="border-t border-black/20 pt-2 flex items-center justify-between text-[10px] font-mono font-bold">
+                          <span>{isSelected ? "● SELECTED" : "CLICK TO VIEW"}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </div>
                       </div>
                     </div>
                   );

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useLedger } from "@/context/ledger-context";
 import { useEscrowContract } from "@/lib/contracts/useEscrowContract";
 import { TENDER_VENDOR_ENTITIES } from "@/lib/contracts/escrowAbi";
@@ -22,6 +23,7 @@ import {
   Eye,
   HeartHandshake,
   ArrowRight,
+  ArrowLeft,
   Coins,
   Lock,
   Unlock,
@@ -30,6 +32,8 @@ import {
   CheckCircle2,
   ScanLine,
   Sliders,
+  Activity,
+  FolderKanban,
 } from "lucide-react";
 import TrancheMilestoneTestbed from "@/components/TrancheMilestoneTestbed";
 import { OcrWorkVerificationPanel } from "@/components/OcrWorkVerificationPanel";
@@ -152,9 +156,10 @@ interface StatementFreshness {
   statementFilename: string;
 }
 
-export default function ReconciliationPage() {
+function ReconciliationContent() {
+  const searchParams = useSearchParams();
   const ledger = useLedger();
-  const { activeRole, toggleRole, tranches, releaseTranche } = ledger;
+  const { activeRole, toggleRole, tranches, releaseTranche, isNgoView } = ledger;
   const {
     tenders,
     vaultBalanceEth,
@@ -169,6 +174,13 @@ export default function ReconciliationPage() {
 
   // Active Workspace Sub-Tab
   const [workspaceTab, setWorkspaceTab] = useState<"FORENSICS" | "RECONCILIATION" | "TRANCHE_TESTBED">("FORENSICS");
+
+  useEffect(() => {
+    const tabParam = searchParams.get("tab")?.toUpperCase();
+    if (tabParam === "RECONCILIATION" || tabParam === "TRANCHE_TESTBED" || tabParam === "FORENSICS") {
+      setWorkspaceTab(tabParam);
+    }
+  }, [searchParams]);
 
   // Reconciliation Table State
   const [filter, setFilter] = useState<string>("ALL");
@@ -282,13 +294,37 @@ export default function ReconciliationPage() {
               </span>
             </div>
 
-            <button
-              onClick={toggleRole}
-              className="btn-brutal bg-white hover:bg-sage text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5"
-            >
-              <span>PORTAL: {activeRole === "DONOR" ? "DONOR VIEW (ACTIVE)" : "NGO OPERATIONS (ACTIVE)"}</span>
-              <span className="text-[10px] opacity-70">SWITCH ⇄</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/projects?view=TESTBED"
+                className="btn-brutal bg-primary hover:bg-primary-hover text-black font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase inline-flex items-center gap-1.5 shadow-brutal-2xs transition-all"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{isNgoView ? "Proofs & Tranches" : "Projects & Escrow"}</span>
+              </Link>
+              <Link
+                href="/transactions"
+                className="btn-brutal bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase inline-flex items-center gap-1.5 shadow-brutal-2xs transition-all"
+              >
+                <FileSearch className="w-3.5 h-3.5" />
+                <span>Hashes &amp; Alerts</span>
+              </Link>
+              <Link
+                href="/flow-tracer"
+                className="btn-brutal bg-charcoal hover:bg-black text-primary font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase inline-flex items-center gap-1.5 shadow-brutal-2xs transition-all"
+              >
+                <Activity className="w-3.5 h-3.5" />
+                <span>Flow Tracer</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </Link>
+              <button
+                onClick={toggleRole}
+                className="btn-brutal bg-white hover:bg-sage text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5"
+              >
+                <span>PORTAL: {activeRole === "DONOR" ? "DONOR VIEW (ACTIVE)" : "NGO OPERATIONS (ACTIVE)"}</span>
+                <span className="text-[10px] opacity-70">SWITCH ⇄</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-baseline justify-between gap-4">
@@ -453,8 +489,17 @@ export default function ReconciliationPage() {
                 </button>
               </div>
 
-              <div className="font-mono text-xs font-bold text-black/70">
-                Active Hash: <span className="text-black font-black">{activeReceipt.sha256Hash.slice(0, 16)}...</span>
+              <div className="flex flex-wrap items-center gap-3 font-mono text-xs font-bold text-black/70">
+                <span>
+                  Active Hash: <span className="text-black font-black">{activeReceipt.sha256Hash.slice(0, 16)}...</span>
+                </span>
+                <Link
+                  href={`/transactions?hash=${encodeURIComponent(activeReceipt.sha256Hash)}`}
+                  className="btn-brutal px-2.5 py-1 rounded border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
+                >
+                  <span>Verify in Hash Ledger</span>
+                  <ArrowRight className="w-3 h-3" />
+                </Link>
               </div>
             </div>
 
@@ -610,5 +655,19 @@ export default function ReconciliationPage() {
 
       </div>
     </div>
+  );
+}
+
+export default function ReconciliationPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="w-full bg-dot-pattern min-h-screen flex items-center justify-center font-mono text-xs font-bold uppercase text-black/70">
+          Loading Audit &amp; Compliance Workspace...
+        </div>
+      }
+    >
+      <ReconciliationContent />
+    </Suspense>
   );
 }

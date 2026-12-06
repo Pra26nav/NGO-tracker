@@ -302,6 +302,17 @@ export interface FundedProjectRecord {
   status: "LOCKED_IN_ESCROW" | "RELEASED";
 }
 
+export interface CollectionCampaignRecord {
+  id: string;
+  title: string;
+  earmarkCategory: string;
+  targetBudgetEth: number;
+  targetBudgetInr: number;
+  ngoTaxId: string;
+  txHash: string;
+  createdAt: string;
+}
+
 export const DEFAULT_HASH_LEDGER_ENTRIES: HashLedgerEntry[] = [
   {
     id: "HL-TX-2024-001",
@@ -704,6 +715,13 @@ export interface LedgerContextValue {
   recentTxs: LedgerTransaction[];
   tranches: TrancheState[];
   campaign: typeof seedData.campaign;
+  collectionCampaigns: CollectionCampaignRecord[];
+  createCollectionCampaign: (params: {
+    title: string;
+    earmarkCategory: string;
+    targetBudgetEth: number;
+    ngoTaxId: string;
+  }) => CollectionCampaignRecord;
   exchangeRates: { ethUsd: number; usdInr: number; ethInr: number };
   liveSyncConnected: boolean;
   addDonation: (params: {
@@ -1965,7 +1983,69 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
 
       return fullRecord;
     },
-    [addToWatchlist, session?.userId]
+    [session?.userId, addToWatchlist]
+  );
+
+  // ── COLLECTION CAMPAIGNS (CREATED ON /campaigns/new) ────────
+  const [collectionCampaigns, setCollectionCampaigns] = useState<CollectionCampaignRecord[]>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = localStorage.getItem("bhl_collection_campaigns");
+        if (saved) return JSON.parse(saved);
+      } catch {}
+    }
+    return [];
+  });
+
+  const createCollectionCampaign = useCallback(
+    (params: {
+      title: string;
+      earmarkCategory: string;
+      targetBudgetEth: number;
+      ngoTaxId: string;
+    }): CollectionCampaignRecord => {
+      const safeEth = Math.max(0.1, Number(params.targetBudgetEth) || 50);
+      const targetBudgetInr = Math.round(safeEth * (seedData.financials.exchangeRates.ethInr || 269280));
+      const suffix = Array.from({ length: 56 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+      const txHash = `0xcamp${suffix}`;
+      const newCampaign: CollectionCampaignRecord = {
+        id: `camp-${Date.now().toString(36)}`,
+        title: params.title.trim(),
+        earmarkCategory: params.earmarkCategory,
+        targetBudgetEth: safeEth,
+        targetBudgetInr,
+        ngoTaxId: params.ngoTaxId.trim(),
+        txHash,
+        createdAt: new Date().toLocaleString(),
+      };
+
+      setCollectionCampaigns((prev) => {
+        const updated = [newCampaign, ...prev];
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("bhl_collection_campaigns", JSON.stringify(updated));
+          } catch {}
+        }
+        return updated;
+      });
+
+      recordHashLedgerEntry({
+        type: "TRANCHE_RELEASE",
+        title: `Collection Campaign Anchored • ${newCampaign.title}`,
+        tenderLabel: `Campaign: ${newCampaign.title}`,
+        trancheLabel: `Earmark: ${newCampaign.earmarkCategory}`,
+        counterparty: `${newCampaign.ngoTaxId} (${session?.userId || "NGO Officer"})`,
+        amountInr: targetBudgetInr,
+        hash: txHash,
+        status: "SETTLED",
+        note: `Purpose-bound collection campaign anchored for ${newCampaign.earmarkCategory} (Target: ${safeEth} ETH / ₹${targetBudgetInr.toLocaleString("en-IN")}).`,
+        purpose: newCampaign.earmarkCategory,
+        ngoName: newCampaign.ngoTaxId,
+      });
+
+      return newCampaign;
+    },
+    [recordHashLedgerEntry, session?.userId]
   );
 
   const clearFundedProjects = useCallback(() => {
@@ -3747,6 +3827,8 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     recentTxs,
     tranches,
     campaign: seedData.campaign,
+    collectionCampaigns,
+    createCollectionCampaign,
     exchangeRates: seedData.financials.exchangeRates,
     liveSyncConnected: true,
     addDonation,

@@ -1,13 +1,18 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useLedger } from "@/context/ledger-context";
 import { useWeb3 } from "@/context/web3-provider";
 import { useEscrowContract } from "@/lib/contracts/useEscrowContract";
 import { OnChainTender, TENDER_VENDOR_ENTITIES } from "@/lib/contracts/escrowAbi";
 import { formatInr, ethToInr, ethToInrRaw, inrToEth, formatInrLakhs } from "@/lib/currency";
+import {
+  SEMANTIC_BADGE_CLASSES,
+  SEMANTIC_SOFT_BADGE_CLASSES,
+  SEMANTIC_BUTTON_CLASSES,
+} from "@/lib/semantic-colors";
 import {
   FolderKanban,
   PlusCircle,
@@ -60,6 +65,8 @@ import {
   ScanLine,
   Bell,
   Info,
+  Activity,
+  Bookmark,
 } from "lucide-react";
 import TrancheMilestoneTestbed from "@/components/TrancheMilestoneTestbed";
 import { OcrWorkVerificationPanel } from "@/components/OcrWorkVerificationPanel";
@@ -373,8 +380,53 @@ function TrancheEvidenceSvg({
   );
 }
 
-export default function ProjectsPage() {
+interface ProjectProgramDef {
+  id: string;
+  title: string;
+  cluster: string;
+  category: string;
+  description: string;
+  tenderIds: number[];
+}
+
+const PROJECT_PROGRAMS: ProjectProgramDef[] = [
+  {
+    id: "proj-borewell-water",
+    title: "Deep Borewell & Aquifer Survey Infrastructure",
+    cluster: "Vidarbha Cluster · Ward 4",
+    category: "Groundwater & Casing",
+    description:
+      "Hydrogeological aquifer sounding, 150m DTH heavy rig borewell drilling, and 200mm high-tensile PVC casing across drought-affected rural wards.",
+    tenderIds: [1, 2],
+  },
+  {
+    id: "proj-solar-pumps",
+    title: "Solar Submersible Pumping & Off-Grid Inverters",
+    cluster: "Vidarbha Cluster · Ward 4",
+    category: "Clean Energy Pumping",
+    description:
+      "5HP brushless solar submersible pumps, dual-MPPT solar inverters, and zero-grid rural water lifting stations.",
+    tenderIds: [3],
+  },
+  {
+    id: "proj-potability-audit",
+    title: "WHO Potability Commissioning & Pressure Audit",
+    cluster: "Vidarbha Cluster · Ward 4",
+    category: "Quality & Handover",
+    description:
+      "Independent lab water quality certification, hydro-pressure testing, and Gram Panchayat final handover retention.",
+    tenderIds: [4],
+  },
+];
+
+function getProjectIdForTender(tenderId: number): string {
+  const match = PROJECT_PROGRAMS.find((p) => p.tenderIds.includes(tenderId));
+  return match ? match.id : PROJECT_PROGRAMS[2].id;
+}
+
+function ProjectsPageInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const ledger = useLedger();
   const web3 = useWeb3();
   const { activeRole, isNgoView, tranches, releaseTranche, totalDonated } = ledger;
@@ -392,12 +444,14 @@ export default function ProjectsPage() {
         const hash = window.location.hash;
         if (hash === "#tenders") {
           setProjectsViewMode("DIRECTORY");
-          setFundingStep(1);
+          setDirectoryScreen("TENDERS");
           setTimeout(() => {
             const el = document.getElementById("tenders-directory");
             if (el) el.scrollIntoView({ behavior: "smooth" });
           }, 100);
         } else if (hash === "#projects") {
+          setProjectsViewMode("DIRECTORY");
+          setDirectoryScreen("PROJECTS");
           setTimeout(() => {
             const el = document.getElementById("projects-overview");
             if (el) el.scrollIntoView({ behavior: "smooth" });
@@ -424,17 +478,30 @@ export default function ProjectsPage() {
   // ── VIEW MODE SWITCHER: DIRECTORY VS TRANCHE & MILESTONE TESTBED VS OCR AUTO-FREEZE ─
   const [projectsViewMode, setProjectsViewMode] = useState<"DIRECTORY" | "TESTBED" | "OCR_FLOW">("DIRECTORY");
   const [testbedTenderId, setTestbedTenderId] = useState<number>(4);
+  const [showFlowTransferFeed, setShowFlowTransferFeed] = useState<boolean>(false);
 
   // ── INTERACTIVE TENDER FUNDING CHECKOUT STATE ─────────────────
   const [selectedFundingTender, setSelectedFundingTender] = useState<OnChainTender | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string>("ALL");
 
-  // ── 3-STEP SEQUENTIAL TENDER-TO-PAYMENT FLOW STATE ───────────
-  const [fundingStep, setFundingStep] = useState<1 | 2 | 3>(1);
+  // ── DIRECTED JOURNEY SCREEN: PROJECTS -> AVAILABLE TENDERS -> TRANCHES -> PAYMENT ─
+  const [directoryScreen, setDirectoryScreen] = useState<"PROJECTS" | "TENDERS" | "TRANCHES" | "PAYMENT">("PROJECTS");
   const [showSettledTenders, setShowSettledTenders] = useState<boolean>(false);
 
   const allProjectTenders = useMemo(() => {
     return [...tenders].sort((a, b) => a.tenderId - b.tenderId);
   }, [tenders]);
+
+  const scopedProjectTenders = useMemo(() => {
+    if (!selectedProjectId || selectedProjectId === "ALL") {
+      return allProjectTenders;
+    }
+    return allProjectTenders.filter((t) => getProjectIdForTender(t.tenderId) === selectedProjectId);
+  }, [allProjectTenders, selectedProjectId]);
+
+  const activeProjectProgram = useMemo(() => {
+    return PROJECT_PROGRAMS.find((p) => p.id === selectedProjectId) || null;
+  }, [selectedProjectId]);
 
   const activeTenders = useMemo(() => {
     return tenders.filter((t) => !t.isSettled && t.remainingAmount > 0.0001);
@@ -518,6 +585,66 @@ export default function ProjectsPage() {
       }
     }
   }, [tenders]);
+
+  // Hydrate project / tender / tranche / view context from URL query params
+  const hydratedQueryRef = useRef<string>("");
+  useEffect(() => {
+    const viewParam = searchParams.get("view")?.toUpperCase();
+    const projectParam = searchParams.get("project");
+    const tenderParam = searchParams.get("tender");
+    const trancheParam = searchParams.get("tranche");
+    const sig = `${viewParam || ""}|${projectParam || ""}|${tenderParam || ""}|${trancheParam || ""}`;
+    if (!sig.replace(/\|/g, "") || hydratedQueryRef.current === sig) return;
+    hydratedQueryRef.current = sig;
+
+    if (projectParam && PROJECT_PROGRAMS.some((p) => p.id === projectParam)) {
+      setSelectedProjectId(projectParam);
+    }
+
+    if (viewParam === "OCR_FLOW") {
+      setProjectsViewMode("OCR_FLOW");
+    } else if (viewParam === "DRIP" || viewParam === "SIMULATE") {
+      setProjectsViewMode("TESTBED");
+    } else if (viewParam === "PAYMENT") {
+      setProjectsViewMode("DIRECTORY");
+      setDirectoryScreen("PAYMENT");
+    } else if (viewParam === "TENDERS" || (projectParam && !tenderParam && !viewParam)) {
+      setProjectsViewMode("DIRECTORY");
+      setDirectoryScreen("TENDERS");
+    } else if (viewParam === "PROJECTS") {
+      setProjectsViewMode("DIRECTORY");
+      setDirectoryScreen("PROJECTS");
+    } else if (viewParam === "TESTBED" || viewParam === "TRANCHES" || tenderParam || trancheParam) {
+      setProjectsViewMode("DIRECTORY");
+      setDirectoryScreen("TRANCHES");
+    }
+
+    if (tenderParam) {
+      const tid = Number(tenderParam);
+      if (Number.isFinite(tid)) {
+        setTestbedTenderId(tid);
+        setSelectedProjectId(getProjectIdForTender(tid));
+        const match = tenders.find((t) => t.tenderId === tid);
+        if (match) {
+          setSelectedFundingTender(match);
+        }
+      }
+    } else if (viewParam === "TESTBED" || viewParam === "TRANCHES") {
+      const fallback = activeTenders[0] || tenders[0];
+      if (fallback) {
+        setSelectedFundingTender(fallback);
+        setSelectedProjectId(getProjectIdForTender(fallback.tenderId));
+      }
+    }
+
+    if (trancheParam) {
+      const trId = Number(trancheParam);
+      if (Number.isFinite(trId) && trId >= 1 && trId <= 4) {
+        setActiveTrancheIndex(trId - 1);
+        setProofUploadTrancheId(trId);
+      }
+    }
+  }, [searchParams, tenders, activeTenders]);
 
   // ── DONOR VIEW STATE: MULTI-RAIL CONTRIBUTION STATION ──────────
   const [donorTab, setDonorTab] = useState<"UPI" | "WIRE">("UPI");
@@ -795,7 +922,8 @@ export default function ProjectsPage() {
     setUpiVerificationStepText("Authenticity Confirmed • Ready to Scan & Settle (Gasless Relayer)");
   }, []);
 
-  const handleSelectActiveTender = useCallback((tender: OnChainTender) => {
+  const bindTenderPreparation = useCallback((tender: OnChainTender) => {
+    setSelectedProjectId(getProjectIdForTender(tender.tenderId));
     setSelectedFundingTender(tender);
     setTenderFundReceipt(null);
     setTenderFundError(null);
@@ -805,7 +933,6 @@ export default function ProjectsPage() {
     setTenderFundAmountInr(initialAmt);
     setTenderFundAmountEth(inrToEth(initialAmt).toString());
     triggerUpiVerification(initialAmt);
-    setFundingStep(2);
 
     // Track viewed tender in Watchlist
     const capEth = tender.allocatedCap || 1.0;
@@ -821,6 +948,26 @@ export default function ProjectsPage() {
       percentage: pct,
     });
   }, [triggerUpiVerification, ledger]);
+
+  const handleOpenProjectTenders = useCallback((projectId: string) => {
+    setSelectedProjectId(projectId);
+    setTenderFundReceipt(null);
+    setTenderFundError(null);
+    setProjectsViewMode("DIRECTORY");
+    setDirectoryScreen("TENDERS");
+  }, []);
+
+  const handleSelectActiveTender = useCallback((tender: OnChainTender) => {
+    bindTenderPreparation(tender);
+    setProjectsViewMode("DIRECTORY");
+    setDirectoryScreen("TRANCHES");
+  }, [bindTenderPreparation]);
+
+  const handleSelectTenderAndPay = useCallback((tender: OnChainTender) => {
+    bindTenderPreparation(tender);
+    setProjectsViewMode("DIRECTORY");
+    setDirectoryScreen("PAYMENT");
+  }, [bindTenderPreparation]);
 
   useEffect(() => {
     return () => {
@@ -855,13 +1002,6 @@ export default function ProjectsPage() {
     { id: "PIPE-02", name: "200mm Heavy PVC Casing Pipe Assemblies", qty: 25, unit: "pipes", estValEth: 0.8 },
     { id: "FOOD-03", name: "Fortified Nutrition Grain Sacks (50kg)", qty: 50, unit: "sacks", estValEth: 0.5 },
   ]);
-
-  // ── NGO PORTAL STATE: CAMPAIGNS & TENDERS ─────────────────────
-  const [campaignTitle, setCampaignTitle] = useState("Rural Water Infrastructure Fund (Cluster 4)");
-  const [targetBudgetEth, setTargetBudgetEth] = useState(50.0);
-  const [earmarkCategory, setEarmarkCategory] = useState("Water Infrastructure");
-  const [ngoTaxId, setNgoTaxId] = useState("NGO-REG-MH-2024-8841");
-  const [savedSuccess, setSavedSuccess] = useState(false);
 
   // Shareable Link Generator State
   const [selectedRail, setSelectedRail] = useState<"UPI" | "CRYPTO" | "NEFT">("UPI");
@@ -1309,12 +1449,6 @@ export default function ProjectsPage() {
     }
   };
 
-  const handleSaveCampaign = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 2500);
-  };
-
   const handleSubmitTrancheClaim = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmittingClaim(true);
@@ -1348,9 +1482,36 @@ export default function ProjectsPage() {
               )}
             </div>
 
-            {/* Locked Session Role Badge */}
+            {/* Locked Session Role Badge & Contextual Quick Links */}
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-mono text-xs font-bold text-black/70">Session Mode:</span>
+              <Link
+                href="/dashboard"
+                className="btn-brutal px-2.5 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-[11px] uppercase inline-flex items-center gap-1 shadow-brutal-2xs"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Dashboard</span>
+              </Link>
+              <Link
+                href="/watchlist"
+                className="btn-brutal px-2.5 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-[11px] uppercase inline-flex items-center gap-1 shadow-brutal-2xs"
+              >
+                <Bookmark className="w-3.5 h-3.5" />
+                <span>Saved ({ledger.watchlist.length})</span>
+              </Link>
+              <Link
+                href={`/flow-tracer?tender=${activeTargetTender.tenderId}&tranche=${activeTrancheIndex + 1}`}
+                className="btn-brutal px-2.5 py-1.5 rounded-lg border-2 border-black bg-charcoal hover:bg-black text-primary font-heading font-black text-[11px] uppercase inline-flex items-center gap-1 shadow-brutal-2xs"
+              >
+                <Activity className="w-3.5 h-3.5" />
+                <span>Flow Tracer</span>
+              </Link>
+              <Link
+                href="/transactions"
+                className="btn-brutal px-2.5 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-[11px] uppercase hidden sm:inline-flex items-center gap-1 shadow-brutal-2xs"
+              >
+                <Hash className="w-3.5 h-3.5" />
+                <span>Hashes</span>
+              </Link>
               <div
                 className={`text-xs font-heading font-black px-3 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 shadow-brutal-2xs max-w-full ${
                   activeRole === "DONOR" ? "bg-sage/40 text-black" : "bg-primary text-black"
@@ -1465,7 +1626,7 @@ export default function ProjectsPage() {
           </div>
         </div>
 
-        {/* ── Sub-Navigation: Directory View vs Tranche & Milestone Testbed ── */}
+        {/* ── Sub-Navigation: Projects & Tenders vs Drip Simulator vs OCR Audit ── */}
         <div className="flex flex-wrap items-center justify-between gap-3 p-2 bg-white rounded-xl border-2 border-black shadow-brutal-sm font-mono text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -1478,7 +1639,7 @@ export default function ProjectsPage() {
               }`}
             >
               <FolderKanban className="w-4 h-4" />
-              <span>1. CAMPAIGNS &amp; TENDERS DIRECTORY</span>
+              <span>PROJECTS &amp; TENDERS PORTAL</span>
             </button>
 
             <button
@@ -1491,7 +1652,7 @@ export default function ProjectsPage() {
               }`}
             >
               <Sliders className="w-4 h-4 text-black" />
-              <span>2. TRANCHE &amp; MILESTONE RELEASE TESTBED</span>
+              <span>TRANCHE &amp; MILESTONE DRIP SIMULATOR</span>
               <span className="bg-charcoal text-white text-[9px] font-mono font-bold px-1.5 py-0.5 rounded uppercase">
                 SIMULATE 25% DRIP
               </span>
@@ -1507,7 +1668,7 @@ export default function ProjectsPage() {
               }`}
             >
               <ScanLine className="w-4 h-4" />
-              <span>3. ⚡ TEST AUTOMATED OCR &amp; AUTO-FREEZE</span>
+              <span>⚡ AUTOMATED OCR &amp; AUTO-FREEZE</span>
               <span className="bg-primary text-black text-[9px] font-mono font-black px-1.5 py-0.5 rounded uppercase">
                 OVER-BUDGET SIM
               </span>
@@ -1516,7 +1677,7 @@ export default function ProjectsPage() {
 
           <div className="text-[11px] font-mono text-black/70 font-bold px-2">
             {projectsViewMode === "DIRECTORY" ? (
-              <span>Viewing on-chain active campaigns &amp; verified vendor tender locks</span>
+              <span>Navigate Projects → Available Tenders → Payment</span>
             ) : projectsViewMode === "TESTBED" ? (
               <span>Simulating 4x 25% milestone work gating &amp; on-chain disbursements</span>
             ) : (
@@ -1527,134 +1688,360 @@ export default function ProjectsPage() {
 
         {projectsViewMode === "DIRECTORY" ? (
           <>
-            {/* ── 3-STEP SEQUENTIAL TENDER-TO-PAYMENT FLOW ──────────────── */}
-            {/* Breadcrumb / Stepper Navigation Bar */}
-            <div id="tenders-directory" className="card-brutal p-4 rounded-xl border-2 border-black bg-white shadow-brutal-sm flex flex-col md:flex-row items-center justify-between gap-4 font-mono text-xs">
-              <div className="flex items-center gap-1.5 sm:gap-2.5 flex-wrap">
-                {/* Step 1 Pill */}
+            {/* ── Directed Breadcrumb & Context Navigation Bar (No Numbered Steps) ── */}
+            <div id="tenders-directory" className="card-brutal p-3.5 sm:p-4 rounded-xl border-2 border-black bg-white shadow-brutal-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-3 font-mono text-xs">
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => setFundingStep(1)}
-                  className={`btn-brutal flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-black font-bold uppercase transition-all cursor-pointer ${
-                    fundingStep === 1
+                  onClick={() => setDirectoryScreen("PROJECTS")}
+                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
+                    directoryScreen === "PROJECTS"
                       ? "bg-black text-white shadow-brutal-xs"
-                      : "bg-sage/40 text-black hover:bg-sage shadow-brutal-xs"
+                      : "bg-white text-black hover:bg-sage/40"
                   }`}
                 >
-                  <span
-                    className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${
-                      fundingStep === 1 ? "bg-primary text-black" : "bg-black text-white"
-                    }`}
-                  >
-                    1
-                  </span>
-                  <span>1. PROJECT TENDERS</span>
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>PROJECTS</span>
                 </button>
 
-                <ChevronRight className="w-4 h-4 text-black/50 shrink-0" />
+                <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
 
-                {/* Step 2 Pill */}
                 <button
                   type="button"
-                  onClick={() => {
-                    if (selectedFundingTender || activeTenders.length > 0) {
-                      if (!selectedFundingTender && activeTenders.length > 0) {
-                        setSelectedFundingTender(activeTenders[0]);
-                      }
-                      setFundingStep(2);
-                    }
-                  }}
-                  className={`btn-brutal flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-black font-bold uppercase transition-all cursor-pointer ${
-                    fundingStep === 2
+                  onClick={() => setDirectoryScreen("TENDERS")}
+                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
+                    directoryScreen === "TENDERS"
                       ? "bg-black text-white shadow-brutal-xs"
-                      : fundingStep > 2
-                      ? "bg-sage/40 text-black hover:bg-sage shadow-brutal-xs"
-                      : "bg-gray-100 text-black/60 hover:bg-sage/30 shadow-brutal-xs"
+                      : "bg-white text-black hover:bg-sage/40"
                   }`}
                 >
-                  <span
-                    className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${
-                      fundingStep === 2 ? "bg-primary text-black" : "bg-black text-white"
-                    }`}
-                  >
-                    2
-                  </span>
-                  <span>2. TRANCHES &amp; COLLECTED FUNDS</span>
+                  <FileCode className="w-3.5 h-3.5" />
+                  <span>AVAILABLE TENDERS</span>
                 </button>
 
-                <ChevronRight className="w-4 h-4 text-black/50 shrink-0" />
+                <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
 
-                {/* Step 3 Pill */}
                 <button
                   type="button"
-                  onClick={() => {
-                    if (selectedFundingTender || activeTenders.length > 0) {
-                      if (!selectedFundingTender && activeTenders.length > 0) {
-                        setSelectedFundingTender(activeTenders[0]);
-                      }
-                      setFundingStep(3);
-                    }
-                  }}
-                  className={`btn-brutal flex items-center gap-2 px-3 py-2 rounded-lg border-2 border-black font-bold uppercase transition-all cursor-pointer ${
-                    fundingStep === 3
-                      ? "bg-primary text-black shadow-brutal-xs font-black"
-                      : "bg-gray-100 text-black/60 hover:bg-primary/30 shadow-brutal-xs"
+                  onClick={() => setDirectoryScreen("TRANCHES")}
+                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
+                    directoryScreen === "TRANCHES"
+                      ? "bg-black text-white shadow-brutal-xs"
+                      : "bg-white text-black hover:bg-sage/40"
                   }`}
                 >
-                  <span
-                    className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-black ${
-                      fundingStep === 3 ? "bg-black text-white" : "bg-black text-white"
-                    }`}
-                  >
-                    3
-                  </span>
-                  <span>3. PAYMENT (ZERO GAS)</span>
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>TRANCHES &amp; PROOFS</span>
+                </button>
+
+                <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
+
+                <button
+                  type="button"
+                  onClick={() => setDirectoryScreen("PAYMENT")}
+                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
+                    directoryScreen === "PAYMENT"
+                      ? "bg-primary text-black shadow-brutal-xs"
+                      : "bg-white text-black hover:bg-primary/30"
+                  }`}
+                >
+                  <Coins className="w-3.5 h-3.5" />
+                  <span>PAYMENT (ZERO GAS)</span>
                 </button>
               </div>
 
-              {/* Active Tender Linked Context Pill */}
-              <div className="flex items-center gap-2 bg-sage px-3 py-1.5 rounded-lg border border-black font-mono text-[11px] font-bold text-black self-end md:self-auto shadow-brutal-xs">
-                <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-                <span>BOUND: TENDER #{activeTargetTender.tenderId}</span>
-                <span className="text-black/70 font-normal">
-                  ({ethToInr(activeTargetTender.remainingAmount)} REMAINING)
-                </span>
+              {/* Preserved Project & Tender Context Pill */}
+              <div className="flex flex-wrap items-center gap-2 self-end md:self-auto">
+                {activeProjectProgram && (
+                  <span className="bg-amber-100 text-amber-950 px-2.5 py-1 rounded-lg border border-black font-mono text-[10px] font-black uppercase">
+                    PROJECT: {activeProjectProgram.category}
+                  </span>
+                )}
+                {selectedFundingTender ? (
+                  <div className="flex items-center gap-2 bg-emerald-100 px-3 py-1 rounded-lg border border-emerald-700 font-mono text-[11px] font-bold text-emerald-950">
+                    <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
+                    <span>BOUND: TENDER #{selectedFundingTender.tenderId}</span>
+                    <span className="text-emerald-900 font-normal">
+                      ({ethToInr(selectedFundingTender.remainingAmount)} REMAINING)
+                    </span>
+                  </div>
+                ) : (
+                  <span className="bg-neutral-100 text-black/70 px-2.5 py-1 rounded-lg border border-black/40 font-mono text-[10px] font-bold uppercase">
+                    NO TENDER BOUND YET
+                  </span>
+                )}
+                <Link
+                  href={
+                    selectedFundingTender
+                      ? `/flow-tracer?tender=${selectedFundingTender.tenderId}&tranche=${activeTrancheIndex + 1}`
+                      : "/flow-tracer"
+                  }
+                  className="btn-brutal px-2.5 py-1 rounded-lg border-2 border-black bg-charcoal hover:bg-black text-primary font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
+                >
+                  <Activity className="w-3 h-3" />
+                  <span>Trace Escrow Flow</span>
+                </Link>
               </div>
             </div>
 
             {/* ══════════════════════════════════════════════════════════════
-                STEP 1: ACTIVE TENDERS ONLY
+                SCREEN A: PROJECT PROGRAMS DIRECTORY
                ══════════════════════════════════════════════════════════════ */}
-            {fundingStep === 1 && (
+            {directoryScreen === "PROJECTS" && (
               <div className="card-brutal p-6 sm:p-8 rounded-2xl flex flex-col gap-6 border-2 border-black shadow-brutal-lg bg-white">
                 <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 rounded-xl bg-primary border-2 border-black flex items-center justify-center shadow-brutal-sm">
-                      <FileCode className="w-5 h-5 text-black" />
+                      <Building2 className="w-5 h-5 text-black" />
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="bg-charcoal text-white text-[10px] font-mono font-black px-2 py-0.5 rounded border border-black uppercase">
-                          STEP 1 OF 3
+                        <span className="bg-amber-200 text-amber-950 text-[10px] font-mono font-black px-2 py-0.5 rounded border border-amber-800 uppercase">
+                          CLUSTER #4 PROGRAMS
                         </span>
                         <h2 className="font-heading font-black text-2xl uppercase tracking-tight text-black">
-                          PROJECT PROCUREMENT TENDERS
+                          ACTIVE PROJECTS
                         </h2>
                       </div>
                       <p className="font-mono text-xs text-black/70 pt-0.5">
-                        Comprehensive directory of procurement tenders on-chain. Capital is vendor-locked and released only against verified milestones.
+                        Select a project to inspect its scoped available tenders, milestone tranches, and vendor-locked payment rails.
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <span className="bg-sage text-black font-mono text-[11px] font-black px-3 py-1.5 rounded-lg border border-black uppercase flex items-center gap-1.5 shadow-brutal-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenProjectTenders("ALL")}
+                      className="btn-brutal bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs px-3.5 py-2 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-2xs cursor-pointer"
+                    >
+                      <FileCode className="w-3.5 h-3.5" />
+                      <span>View All Tenders ({allProjectTenders.length})</span>
+                    </button>
+
+                    {activeRole === "NGO" && (
+                      <>
+                        <Link
+                          href="/campaigns/new"
+                          className="btn-brutal bg-emerald-300 hover:bg-emerald-200 text-black font-heading font-black text-xs px-3.5 py-2 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs"
+                        >
+                          <PlusCircle className="w-4 h-4 text-black" />
+                          <span>+ Create New Campaign →</span>
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setIsAddTenderOpen(true)}
+                          className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-3.5 py-2 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                        >
+                          <PlusCircle className="w-4 h-4 text-black" />
+                          <span>+ ADD TENDER</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                  {PROJECT_PROGRAMS.map((project) => {
+                    const projectTenders = allProjectTenders.filter(
+                      (t) => getProjectIdForTender(t.tenderId) === project.id
+                    );
+                    const capEth = projectTenders.reduce((s, t) => s + (t.allocatedCap || 0), 0);
+                    const releasedEth = projectTenders.reduce(
+                      (s, t) => s + (t.isSettled ? (t.allocatedCap || 0) : (t.releasedAmount || 0)),
+                      0
+                    );
+                    const remainingEth = projectTenders.reduce(
+                      (s, t) => s + (t.isSettled ? 0 : Math.max(0, t.remainingAmount || 0)),
+                      0
+                    );
+                    const capInr = Math.round(capEth * 269280);
+                    const releasedInr = Math.round(releasedEth * 269280);
+                    const remainingInr = Math.round(remainingEth * 269280);
+                    const pct = capInr > 0 ? Math.min(100, Math.round((releasedInr / capInr) * 100)) : 0;
+                    const openTenderCount = projectTenders.filter(
+                      (t) => !t.isSettled && (t.remainingAmount ?? 0) > 0.0001
+                    ).length;
+
+                    return (
+                      <div
+                        key={project.id}
+                        className="card-tactile p-5 sm:p-6 rounded-2xl border-2 border-black bg-white flex flex-col justify-between gap-4"
+                      >
+                        <div className="flex flex-col gap-3">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="bg-charcoal text-primary text-[10px] font-mono font-black px-2 py-0.5 rounded border border-black uppercase">
+                              {project.category}
+                            </span>
+                            <span
+                              className={`text-[10px] font-mono font-black px-2 py-0.5 rounded border uppercase ${
+                                openTenderCount > 0
+                                  ? "bg-amber-100 text-amber-950 border-amber-700"
+                                  : "bg-emerald-100 text-emerald-950 border-emerald-700"
+                              }`}
+                            >
+                              {openTenderCount > 0
+                                ? `${openTenderCount} AVAILABLE TENDER${openTenderCount > 1 ? "S" : ""}`
+                                : "100% SETTLED"}
+                            </span>
+                          </div>
+
+                          <div>
+                            <h3 className="font-heading font-black text-lg text-black uppercase leading-snug">
+                              {project.title}
+                            </h3>
+                            <span className="text-[10px] font-mono font-bold text-black/60 block mt-0.5">
+                              {project.cluster} • {projectTenders.length} Bound Tender{projectTenders.length === 1 ? "" : "s"}
+                            </span>
+                          </div>
+
+                          <p className="font-body text-xs text-black/75 leading-relaxed">
+                            {project.description}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-col gap-2 pt-3 border-t border-black/20 font-mono text-xs">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-black/60 font-bold uppercase">Project Cap:</span>
+                            <span className="font-black text-black">{formatInr(capInr)}</span>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-black/60 font-bold uppercase">Disbursed:</span>
+                            <span className="font-bold text-emerald-900">{formatInr(releasedInr)} ({pct}%)</span>
+                          </div>
+                          <div className="flex items-center justify-between text-[11px] p-2 rounded-lg border border-black bg-amber-50">
+                            <span className="font-extrabold uppercase text-amber-950">Open Tender Headroom:</span>
+                            <span className="font-black text-amber-950">{formatInr(remainingInr)}</span>
+                          </div>
+
+                          <div className="progress-segmented mt-1">
+                            <div
+                              className="bg-emerald-400 border-r border-black h-full transition-all duration-300"
+                              style={{ width: `${pct}%` }}
+                            />
+                            <div
+                              className="bg-amber-100 h-full transition-all duration-300"
+                              style={{ width: `${100 - pct}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleOpenProjectTenders(project.id)}
+                          className="btn-tactile w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs uppercase flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <span>View Available Tenders</span>
+                          <ArrowRight className="w-4 h-4 text-black" />
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  {/* Newly Created Collection Campaigns (from /campaigns/new) */}
+                  {(ledger.collectionCampaigns || []).map((camp) => (
+                    <div
+                      key={camp.id}
+                      className="card-tactile p-5 sm:p-6 rounded-2xl border-2 border-black bg-emerald-50/40 flex flex-col justify-between gap-4"
+                    >
+                      <div className="flex flex-col gap-3">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="bg-charcoal text-primary text-[10px] font-mono font-black px-2 py-0.5 rounded border border-black uppercase">
+                            {camp.earmarkCategory}
+                          </span>
+                          <span className="bg-emerald-200 text-emerald-950 text-[10px] font-mono font-black px-2 py-0.5 rounded border border-emerald-800 uppercase">
+                            ANCHORED CAMPAIGN
+                          </span>
+                        </div>
+
+                        <div>
+                          <h3 className="font-heading font-black text-lg text-black uppercase leading-snug">
+                            {camp.title}
+                          </h3>
+                          <span className="text-[10px] font-mono font-bold text-black/60 block mt-0.5">
+                            FCRA / Tax ID: {camp.ngoTaxId} • Anchored {camp.createdAt}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-2 pt-3 border-t border-black/20 font-mono text-xs">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="text-black/60 font-bold uppercase">Target Cap:</span>
+                          <span className="font-black text-black">
+                            {formatInr(camp.targetBudgetInr)} ({camp.targetBudgetEth} ETH)
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[11px] p-2 rounded-lg border border-black bg-amber-50">
+                          <span className="font-extrabold uppercase text-amber-950">Available Escrow Cap:</span>
+                          <span className="font-black text-amber-950">{formatInr(camp.targetBudgetInr)}</span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleOpenProjectTenders("ALL")}
+                        className="btn-tactile w-full py-2.5 px-4 rounded-xl bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs uppercase flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <span>View Available Tenders</span>
+                        <ArrowRight className="w-4 h-4 text-black" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* ══════════════════════════════════════════════════════════════
+                SCREEN B: AVAILABLE TENDERS (SCOPED TO SELECTED PROJECT)
+               ══════════════════════════════════════════════════════════════ */}
+            {directoryScreen === "TENDERS" && (
+              <div className="card-brutal p-6 sm:p-8 rounded-2xl flex flex-col gap-6 border-2 border-black shadow-brutal-lg bg-white">
+                <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setDirectoryScreen("PROJECTS")}
+                      className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                    >
+                      <ArrowLeft className="w-4 h-4 text-black" />
+                      <span>Back to Projects</span>
+                    </button>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="bg-amber-200 text-amber-950 text-[10px] font-mono font-black px-2 py-0.5 rounded border border-amber-800 uppercase">
+                          {activeProjectProgram ? activeProjectProgram.category : "ALL PROJECTS"}
+                        </span>
+                        <h2 className="font-heading font-black text-2xl uppercase tracking-tight text-black">
+                          AVAILABLE TENDERS
+                        </h2>
+                      </div>
+                      <p className="font-mono text-xs text-black/70 pt-0.5">
+                        {activeProjectProgram
+                          ? `Showing tenders scoped to "${activeProjectProgram.title}". Select a tender to fund directly or inspect milestone tranches.`
+                          : "Comprehensive directory of procurement tenders on-chain. Select a tender to pay or inspect tranches."}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedProjectId !== "ALL" && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedProjectId("ALL")}
+                        className="btn-brutal bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase cursor-pointer"
+                      >
+                        Show All Projects ({allProjectTenders.length})
+                      </button>
+                    )}
+
+                    <span className="bg-emerald-100 text-emerald-950 font-mono text-[11px] font-black px-3 py-1.5 rounded-lg border border-emerald-700 uppercase flex items-center gap-1.5 shadow-brutal-xs">
                       <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-                      <span>4 PROJECT TENDERS (3 ACCEPTING FUNDS • 1 SETTLED)</span>
+                      <span>{scopedProjectTenders.length} SCOPED TENDER{scopedProjectTenders.length === 1 ? "" : "S"}</span>
                     </span>
 
                     {activeRole === "NGO" && (
                       <button
+                        type="button"
                         onClick={() => setIsAddTenderOpen(true)}
                         className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
                       >
@@ -1665,9 +2052,9 @@ export default function ProjectsPage() {
                   </div>
                 </div>
 
-                {/* All Project Tenders Cards Grid (Tenders #1 through #4) */}
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5">
-                  {allProjectTenders.map((tender) => {
+                {/* Scoped Project Tenders Grid */}
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+                  {scopedProjectTenders.map((tender) => {
                     const isSettled = tender.isSettled || (tender.remainingAmount ?? 0) <= 0.0001;
                     const capEth = tender.allocatedCap || 1.0;
                     const releasedEth = isSettled ? capEth : (tender.releasedAmount || 0);
@@ -1680,8 +2067,7 @@ export default function ProjectsPage() {
                     return (
                       <div
                         key={tender.tenderId}
-                        onClick={() => handleSelectActiveTender(tender)}
-                        className={`card-tactile p-5 sm:p-6 rounded-2xl border-2 border-black flex flex-col justify-between gap-4 cursor-pointer group transition-all ${
+                        className={`card-tactile p-5 sm:p-6 rounded-2xl border-2 border-black flex flex-col justify-between gap-4 transition-all ${
                           isSettled ? "bg-white hover:bg-emerald-50/40" : "bg-white"
                         }`}
                       >
@@ -1691,19 +2077,19 @@ export default function ProjectsPage() {
                               TENDER #{tender.tenderId}
                             </span>
                             {isSettled ? (
-                              <span className="bg-emerald-100 text-emerald-950 text-[9px] font-mono font-extrabold px-2 py-0.5 rounded border border-emerald-600 uppercase flex items-center gap-1 shadow-brutal-xs">
+                              <span className="bg-emerald-100 text-emerald-950 text-[9px] font-mono font-extrabold px-2 py-0.5 rounded border border-emerald-700 uppercase flex items-center gap-1 shadow-brutal-xs">
                                 <CheckCircle2 className="w-2.5 h-2.5 text-emerald-700" />
                                 <span>100% FUNDED / VERIFIED</span>
                               </span>
                             ) : (
-                              <span className="bg-sage text-emerald-950 text-[9px] font-mono font-extrabold px-2 py-0.5 rounded border border-black uppercase flex items-center gap-1">
-                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
-                                <span>ACTIVE FUNDING</span>
+                              <span className="bg-amber-100 text-amber-950 text-[9px] font-mono font-extrabold px-2 py-0.5 rounded border border-amber-700 uppercase flex items-center gap-1">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-600 animate-pulse" />
+                                <span>ACCEPTING FUNDS</span>
                               </span>
                             )}
                           </div>
 
-                          <h3 className="font-heading font-black text-base text-black uppercase leading-snug group-hover:text-primary-dark transition-colors line-clamp-2">
+                          <h3 className="font-heading font-black text-base text-black uppercase leading-snug line-clamp-2">
                             {tender.title}
                           </h3>
 
@@ -1733,14 +2119,14 @@ export default function ProjectsPage() {
 
                           <div className="flex items-center justify-between text-[11px]">
                             <span className="text-black/60 font-bold uppercase">Disbursed to Date:</span>
-                            <span className="font-bold text-black/80">{formatInr(releasedInr)} ({pct}%)</span>
+                            <span className="font-bold text-emerald-900">{formatInr(releasedInr)} ({pct}%)</span>
                           </div>
 
                           <div className={`flex items-center justify-between text-[11px] p-2 rounded-lg border border-black ${
-                            isSettled ? "bg-emerald-50 text-emerald-900" : "bg-sage/50"
+                            isSettled ? "bg-emerald-50 text-emerald-900" : "bg-amber-50 text-amber-950"
                           }`}>
-                            <span className="text-black font-extrabold uppercase">Remaining Headroom:</span>
-                            <span className="font-black text-emerald-900 text-xs">
+                            <span className="font-extrabold uppercase">Remaining Headroom:</span>
+                            <span className="font-black text-xs">
                               {isSettled ? "₹0" : formatInr(remainingInr)}
                             </span>
                           </div>
@@ -1753,12 +2139,12 @@ export default function ProjectsPage() {
                             </div>
                             <div className="progress-segmented">
                               <div
-                                className="bg-primary border-r border-black h-full transition-all duration-300"
+                                className="bg-emerald-400 border-r border-black h-full transition-all duration-300"
                                 style={{ width: `${pct}%` }}
                                 title={`Disbursed: ${pct}%`}
                               />
                               <div
-                                className="bg-sage/40 h-full transition-all duration-300"
+                                className="bg-amber-100 h-full transition-all duration-300"
                                 style={{ width: `${100 - pct}%` }}
                                 title={`Headroom: ${100 - pct}%`}
                               />
@@ -1766,37 +2152,35 @@ export default function ProjectsPage() {
                           </div>
                         </div>
 
-                        {/* Card Footer Action */}
-                        <div className="flex items-center gap-2 pt-2 border-t border-black/20">
+                        {/* Card Footer Contextual Actions */}
+                        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/20">
+                          {!isSettled && (
+                            <button
+                              type="button"
+                              onClick={() => handleSelectTenderAndPay(tender)}
+                              className="btn-tactile flex-1 py-2.5 px-3 rounded-xl bg-primary hover:bg-yellow-400 font-heading font-black text-xs text-black text-center uppercase tracking-tight flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Coins className="w-3.5 h-3.5 text-black" />
+                              <span>Select Tender &amp; Pay →</span>
+                            </button>
+                          )}
+
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleSelectActiveTender(tender);
-                            }}
-                            className={`btn-tactile flex-1 py-2.5 px-3 rounded-xl font-heading font-black text-xs text-black text-center uppercase tracking-tight flex items-center justify-center gap-1.5 cursor-pointer ${
+                            onClick={() => handleSelectActiveTender(tender)}
+                            className={`btn-tactile py-2.5 px-3 rounded-xl font-heading font-black text-xs text-black text-center uppercase tracking-tight flex items-center justify-center gap-1.5 cursor-pointer ${
                               isSettled
-                                ? "bg-sage hover:bg-emerald-200"
-                                : "bg-primary group-hover:bg-yellow-400"
+                                ? "flex-1 bg-emerald-100 hover:bg-emerald-200"
+                                : "bg-white hover:bg-sage"
                             }`}
                           >
-                            {isSettled ? (
-                              <>
-                                <FileCheck2 className="w-3.5 h-3.5 text-black" />
-                                <span>VIEW TRANCHES &amp; PROOFS →</span>
-                              </>
-                            ) : (
-                              <>
-                                <Coins className="w-3.5 h-3.5 text-black" />
-                                <span>SELECT TENDER &amp; VIEW TRANCHES →</span>
-                              </>
-                            )}
+                            <FileCheck2 className="w-3.5 h-3.5 text-black" />
+                            <span>{isSettled ? "Inspect Tranches & Proofs →" : "Tranches"}</span>
                           </button>
 
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
+                            onClick={() => {
                               setTestbedTenderId(tender.tenderId);
                               setProjectsViewMode("TESTBED");
                             }}
@@ -1804,7 +2188,7 @@ export default function ProjectsPage() {
                             title="Simulate milestone drip release"
                           >
                             <Sliders className="w-3.5 h-3.5 text-black" />
-                            <span>DRIP</span>
+                            <span>Drip</span>
                           </button>
                         </div>
                       </div>
@@ -1815,45 +2199,87 @@ export default function ProjectsPage() {
             )}
 
             {/* ══════════════════════════════════════════════════════════════
-                STEP 2: TRANCHES & TOTAL FUNDS COLLECTED (LINKED TO TENDER)
+                SCREEN C: TRANCHES, PROOFS & APPEALS (BOUND TO TENDER)
                ══════════════════════════════════════════════════════════════ */}
-            {fundingStep === 2 && (
-              <div className="card-brutal p-6 sm:p-8 rounded-2xl flex flex-col gap-6 border-2 border-black shadow-brutal-lg bg-white">
-                {/* Header with Back Button */}
-                <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
-                  <div className="flex items-center gap-3">
+            {directoryScreen === "TRANCHES" && (
+              !selectedFundingTender ? (
+                <div className="card-brutal p-8 sm:p-12 rounded-2xl border-2 border-black bg-white shadow-brutal-lg flex flex-col items-center text-center gap-4 max-w-2xl mx-auto my-4 font-mono">
+                  <div className="w-14 h-14 rounded-2xl border-2 border-black bg-amber-100 flex items-center justify-center shadow-brutal-sm">
+                    <Layers className="w-7 h-7 text-amber-900" />
+                  </div>
+                  <h2 className="font-heading font-black text-xl sm:text-2xl uppercase text-black">
+                    NO TENDER SELECTED FOR TRANCHE INSPECTION
+                  </h2>
+                  <p className="font-body text-xs sm:text-sm text-black/70 max-w-md">
+                    Pick a tender from Available Tenders to view its milestone schedule, upload proof documents, or review frozen tranche appeals.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
-                      onClick={() => setFundingStep(1)}
+                      onClick={() => setDirectoryScreen("TENDERS")}
+                      className="btn-brutal px-5 py-2.5 rounded-xl border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs uppercase flex items-center gap-2 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>Back to Available Tenders</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDirectoryScreen("PROJECTS")}
+                      className="btn-brutal px-4 py-2.5 rounded-xl border-2 border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs uppercase cursor-pointer"
+                    >
+                      Browse Projects
+                    </button>
+                  </div>
+                </div>
+              ) : (
+              <div className="card-brutal p-6 sm:p-8 rounded-2xl flex flex-col gap-6 border-2 border-black shadow-brutal-lg bg-white">
+                {/* Header with Back & Continue Buttons */}
+                <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setDirectoryScreen("TENDERS")}
                       className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
                     >
                       <ArrowLeft className="w-4 h-4 text-black" />
-                      <span>← BACK TO ACTIVE TENDERS</span>
+                      <span>Back to Tenders</span>
                     </button>
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="bg-charcoal text-white text-[10px] font-mono font-black px-2 py-0.5 rounded border border-black uppercase">
-                          STEP 2 OF 3
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="bg-amber-200 text-amber-950 text-[10px] font-mono font-black px-2 py-0.5 rounded border border-amber-800 uppercase">
+                          TENDER #{activeTargetTender.tenderId} MILESTONES
                         </span>
                         <h2 className="font-heading font-black text-2xl uppercase tracking-tight text-black">
-                          TRANCHES &amp; TOTAL FUNDS COLLECTED
+                          TRANCHES &amp; COLLECTED FUNDS
                         </h2>
                       </div>
                       <p className="font-mono text-xs text-black/70 pt-0.5">
-                        Linked directly to Tender #{activeTargetTender.tenderId}. Milestone progression strictly controls on-chain payouts against proof of work.
+                        Linked directly to Tender #{activeTargetTender.tenderId}. Milestone progression strictly controls payouts against proof of work.
                       </p>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={activeTargetTender.remainingAmount <= 0.0001}
-                    onClick={() => setFundingStep(3)}
-                    className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 shadow-brutal-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <span>CONTINUE TO PAYMENT →</span>
-                    <ArrowRight className="w-4 h-4 text-black" />
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/flow-tracer?tender=${activeTargetTender.tenderId}&tranche=${activeTrancheIndex + 1}`}
+                      className="btn-brutal bg-charcoal hover:bg-black text-primary font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-sm"
+                    >
+                      <Activity className="w-4 h-4" />
+                      <span>Trace Escrow Flow</span>
+                    </Link>
+                    <button
+                      type="button"
+                      disabled={activeTargetTender.remainingAmount <= 0.0001}
+                      onClick={() => {
+                        setSelectedFundingTender(activeTargetTender);
+                        setDirectoryScreen("PAYMENT");
+                      }}
+                      className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 shadow-brutal-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <span>Continue to Payment →</span>
+                      <ArrowRight className="w-4 h-4 text-black" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* ── TRANCHE-SCOPED DONOR ACTION REQUIRED NOTIFICATION BANNER ── */}
@@ -1934,7 +2360,7 @@ export default function ProjectsPage() {
                             alertAppeal?.status === "PENDING_DONOR_REVIEW";
                           if (isPendingAppeal) {
                             return (
-                              <span className="bg-amber-300 text-black font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase shadow-brutal-xs">
+                              <span className={`font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 uppercase shadow-brutal-xs ${SEMANTIC_BADGE_CLASSES.APPEAL_REVIEW}`}>
                                 📩 APPEAL SUBMITTED
                               </span>
                             );
@@ -1952,13 +2378,29 @@ export default function ProjectsPage() {
                                   vendorName: activeTargetTender.winningVendor,
                                 })
                               }
-                              className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                              className={`btn-brutal font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer ${SEMANTIC_BUTTON_CLASSES.APPEAL_REVIEW}`}
                             >
-                              <Flag className="w-3.5 h-3.5 text-black" />
+                              <Flag className="w-3.5 h-3.5" />
                               <span>REPORT</span>
                             </button>
                           );
                         })()}
+
+                        <Link
+                          href={`/flow-tracer?tender=${ledger.malpracticeAlert.tenderId}&tranche=${ledger.malpracticeAlert.trancheId}&hash=${encodeURIComponent(ledger.malpracticeAlert.attemptedHash)}`}
+                          className="btn-brutal bg-charcoal hover:bg-black text-primary font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs"
+                        >
+                          <Activity className="w-3.5 h-3.5" />
+                          <span>Trace Frozen Funds</span>
+                        </Link>
+
+                        <Link
+                          href={`/transactions?hash=${encodeURIComponent(ledger.malpracticeAlert.attemptedHash)}`}
+                          className="btn-brutal bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs"
+                        >
+                          <Hash className="w-3.5 h-3.5" />
+                          <span>Alert Hash</span>
+                        </Link>
 
                         <button
                           type="button"
@@ -2015,16 +2457,16 @@ export default function ProjectsPage() {
                       const alertAppeal = ledger.trancheAppeals?.[alertKey];
                       if (!alertAppeal) return null;
                       return (
-                        <div className="p-3.5 rounded-xl border-2 border-black bg-amber-50 text-black flex flex-col gap-2">
+                        <div className="p-3.5 rounded-xl border-2 border-blue-700 bg-blue-50 text-blue-950 flex flex-col gap-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-heading font-black text-xs uppercase">
+                            <span className="font-heading font-black text-xs uppercase text-blue-950">
                               📩 NGO APPEAL APPLICATION (
                               {alertAppeal.status === "APPEAL_PENDING" || alertAppeal.status === "PENDING_DONOR_REVIEW"
                                 ? "APPEAL_PENDING"
                                 : alertAppeal.status}
                               )
                             </span>
-                            <span className="text-[10px] text-black/60 font-bold">
+                            <span className="text-[10px] text-blue-900/70 font-bold">
                               Submitted {new Date(alertAppeal.submittedAt).toLocaleString()}
                             </span>
                           </div>
@@ -2503,10 +2945,12 @@ export default function ProjectsPage() {
                                           </p>
 
                                           {trancheAppeal && (
-                                            <div className="p-2.5 rounded-lg border border-black bg-white text-black flex flex-col gap-1.5">
+                                            <div className="p-2.5 rounded-lg border-2 border-blue-700 bg-blue-50 text-blue-950 flex flex-col gap-1.5">
                                               <div className="flex items-center justify-between text-[10px] font-black uppercase">
-                                                <span>NGO Appeal ({trancheAppeal.status})</span>
-                                                <span className="text-black/60">{new Date(trancheAppeal.submittedAt).toLocaleDateString()}</span>
+                                                <span className={`px-1.5 py-0.5 rounded border ${SEMANTIC_BADGE_CLASSES.APPEAL_REVIEW}`}>
+                                                  NGO Appeal ({trancheAppeal.status})
+                                                </span>
+                                                <span className="text-blue-900/70">{new Date(trancheAppeal.submittedAt).toLocaleDateString()}</span>
                                               </div>
                                               <p className="text-[11px] font-body text-black/85">&ldquo;{trancheAppeal.appealReason || trancheAppeal.reason}&rdquo;</p>
                                               {ledger.isDonorView &&
@@ -2543,8 +2987,25 @@ export default function ProjectsPage() {
                                             </div>
                                           )}
 
-                                          {!hasPendingAppeal && (
-                                            <div className="flex justify-end pt-1">
+                                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-red-300">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                              <Link
+                                                href={`/flow-tracer?tender=${activeTargetTender.tenderId}&tranche=${tranche.id}&hash=${encodeURIComponent(blockedInfo?.flaggedHash || blockedInfo?.attemptedHash || proofUploadHash)}`}
+                                                className="btn-brutal px-2.5 py-1 rounded-lg border border-black bg-charcoal hover:bg-black text-primary font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
+                                              >
+                                                <Activity className="w-3 h-3" />
+                                                <span>Trace in Flow Tracer</span>
+                                              </Link>
+                                              <Link
+                                                href={`/transactions?hash=${encodeURIComponent(blockedInfo?.flaggedHash || blockedInfo?.attemptedHash || proofUploadHash)}`}
+                                                className="btn-brutal px-2.5 py-1 rounded-lg border border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
+                                              >
+                                                <Hash className="w-3 h-3" />
+                                                <span>Hashes &amp; Alerts</span>
+                                              </Link>
+                                            </div>
+
+                                            {!hasPendingAppeal && (
                                               <button
                                                 type="button"
                                                 onClick={() =>
@@ -2560,13 +3021,13 @@ export default function ProjectsPage() {
                                                     vendorName: activeTargetTender.winningVendor,
                                                   })
                                                 }
-                                                className="btn-brutal px-3 py-1 rounded-lg border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-[10px] uppercase flex items-center gap-1 cursor-pointer"
+                                                className={`btn-brutal px-3 py-1 rounded-lg border-2 font-heading font-black text-[10px] uppercase flex items-center gap-1 cursor-pointer ${SEMANTIC_BUTTON_CLASSES.APPEAL_REVIEW}`}
                                               >
-                                                <Flag className="w-3 h-3 text-black" />
+                                                <Flag className="w-3 h-3" />
                                                 <span>REPORT</span>
                                               </button>
-                                            </div>
-                                          )}
+                                            )}
+                                          </div>
                                         </div>
                                       );
                                     }
@@ -2656,8 +3117,9 @@ export default function ProjectsPage() {
                                         type="button"
                                         disabled={tenderRemainingInr <= 0}
                                         onClick={() => {
+                                          setSelectedFundingTender(activeTargetTender);
                                           setSelectedTargetTranche(2);
-                                          setFundingStep(3);
+                                          setDirectoryScreen("PAYMENT");
                                         }}
                                         className="btn-tactile w-full py-2.5 px-3 rounded-xl border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer"
                                       >
@@ -2699,21 +3161,27 @@ export default function ProjectsPage() {
                                     Allocation: <strong className="text-black">{formatInr(tranche.amountInr)}</strong>
                                   </span>
                                   {isFrozenTranche ? (
-                                    <span className="text-[10px] font-black bg-red-700 text-white px-2 py-0.5 rounded border border-black uppercase">
+                                    <span
+                                      className={`text-[10px] font-black px-2 py-0.5 rounded border uppercase ${
+                                        hasPendingAppeal
+                                          ? SEMANTIC_BADGE_CLASSES.APPEAL_REVIEW
+                                          : SEMANTIC_BADGE_CLASSES.BLOCKED_ALERT
+                                      }`}
+                                    >
                                       {hasPendingAppeal ? "⏳ APPEAL_PENDING" : "🚫 BLOCKED HOLD"}
                                     </span>
                                   ) : tranche.isDone || isAcknowledged ? (
-                                    <span className="text-[10px] font-bold text-emerald-800 flex items-center gap-1">
-                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span className={`text-[10px] font-black px-2 py-0.5 rounded border flex items-center gap-1 ${SEMANTIC_SOFT_BADGE_CLASSES.VERIFIED_FLOW}`}>
+                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
                                       <span>{isAcknowledged ? "RELEASE AUTHORIZED" : "100% DISBURSED"}</span>
                                     </span>
                                   ) : tranche.isOpenForFunding ? (
-                                    <span className="text-[10px] font-black bg-primary text-black px-2 py-0.5 rounded border border-black">
+                                    <span className={`text-[10px] font-black px-2 py-0.5 rounded border ${SEMANTIC_SOFT_BADGE_CLASSES.ACTIVE_ESCROW}`}>
                                       AVAILABLE · READY
                                     </span>
                                   ) : (
-                                    <span className="text-[10px] font-bold text-black/60 flex items-center gap-1">
-                                      <Lock className="w-3 h-3 text-black/40" />
+                                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded border flex items-center gap-1 ${SEMANTIC_SOFT_BADGE_CLASSES.ACTIVE_ESCROW}`}>
+                                      <Lock className="w-3 h-3 text-amber-800" />
                                       <span>AVAILABLE · ESCROW LOCKED</span>
                                     </span>
                                   )}
@@ -2730,7 +3198,14 @@ export default function ProjectsPage() {
                                   <span className="font-heading font-black text-[11px] uppercase text-black">
                                     ⚡ ESCROW TOKEN FLOW PIPELINE (TENDER #{activeTargetTender.tenderId})
                                   </span>
-                                  <div className="flex flex-wrap items-center gap-1">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Link
+                                      href={`/flow-tracer?tender=${activeTargetTender.tenderId}&tranche=${activeTrancheIndex + 1}`}
+                                      className="px-2 py-0.5 rounded border border-black bg-charcoal text-primary font-heading font-black text-[9px] uppercase inline-flex items-center gap-1 hover:bg-black"
+                                    >
+                                      <span>Trace Full Flow</span>
+                                      <ArrowRight className="w-2.5 h-2.5" />
+                                    </Link>
                                     {allTranches.map((t, tIdx) => {
                                       const b = bucketSummary.perTranche[t.id] || "AVAILABLE";
                                       return (
@@ -2738,14 +3213,14 @@ export default function ProjectsPage() {
                                           key={t.id}
                                           type="button"
                                           onClick={() => setActiveTrancheIndex(tIdx)}
-                                          className={`px-1.5 py-0.5 rounded border border-black text-[9px] font-black uppercase cursor-pointer ${
+                                          className={`px-1.5 py-0.5 rounded border text-[9px] font-black uppercase cursor-pointer ${
                                             b === "DISBURSED"
-                                              ? "bg-emerald-200 text-emerald-950"
+                                              ? SEMANTIC_BADGE_CLASSES.VERIFIED_FLOW
                                               : b === "APPEAL_PENDING"
-                                              ? "bg-amber-300 text-black"
+                                              ? SEMANTIC_BADGE_CLASSES.APPEAL_REVIEW
                                               : b === "BLOCKED"
-                                              ? "bg-red-700 text-white"
-                                              : "bg-neutral-100 text-black"
+                                              ? SEMANTIC_BADGE_CLASSES.BLOCKED_ALERT
+                                              : SEMANTIC_SOFT_BADGE_CLASSES.ACTIVE_ESCROW
                                           }`}
                                         >
                                           T{t.id}: {b}
@@ -2756,33 +3231,44 @@ export default function ProjectsPage() {
                                 </div>
 
                                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-stretch">
-                                  <div className="p-2.5 rounded-lg border-2 border-black bg-neutral-50 flex flex-col justify-between gap-1">
-                                    <span className="text-[9px] font-black uppercase text-black/60">
+                                  <div className="p-2.5 rounded-lg border-2 border-amber-600 bg-amber-50 flex flex-col justify-between gap-1">
+                                    <span className="text-[9px] font-black uppercase text-amber-900">
                                       1. Tranche Allocation (AVAILABLE)
                                     </span>
-                                    <span className="font-heading font-black text-sm text-black">
+                                    <span className="font-heading font-black text-sm text-amber-950">
                                       {formatInr(bucketSummary.available)}
                                     </span>
-                                    <span className="text-[9px] text-black/60">
+                                    <span className="text-[9px] text-amber-900">
                                       Donor → Escrow Pool (Releasable)
                                     </span>
                                   </div>
 
                                   <div
                                     className={`p-2.5 rounded-lg border-2 flex flex-col justify-between gap-1 ${
-                                      bucketSummary.blocked + bucketSummary.appealPending > 0
-                                        ? "border-red-700 bg-red-50"
-                                        : "border-black/40 bg-neutral-50"
+                                      bucketSummary.blocked > 0
+                                        ? "border-red-700 bg-red-50 text-red-950"
+                                        : bucketSummary.appealPending > 0
+                                        ? "border-blue-700 bg-blue-50 text-blue-950"
+                                        : "border-black/40 bg-neutral-50 text-black"
                                     }`}
                                   >
-                                    <span className="text-[9px] font-black uppercase text-red-900">
+                                    <span
+                                      className={`text-[9px] font-black uppercase ${
+                                        bucketSummary.blocked > 0
+                                          ? "text-red-900"
+                                          : bucketSummary.appealPending > 0
+                                          ? "text-blue-900"
+                                          : "text-black/70"
+                                      }`}
+                                    >
                                       2. Blocked Hold (BLOCKED / APPEAL_PENDING)
                                     </span>
-                                    <span className="font-heading font-black text-sm text-red-950">
+                                    <span className="font-heading font-black text-sm">
                                       {formatInr(bucketSummary.blocked + bucketSummary.appealPending)}
                                     </span>
-                                    <span className="text-[9px] text-red-900 font-bold">
-                                      Blocked: {formatInr(bucketSummary.blocked)} • Appeal: {formatInr(bucketSummary.appealPending)}
+                                    <span className="text-[9px] font-bold">
+                                      Blocked: {formatInr(bucketSummary.blocked)} •{" "}
+                                      <span className="text-blue-800">Appeal: {formatInr(bucketSummary.appealPending)}</span>
                                     </span>
                                   </div>
 
@@ -2800,33 +3286,53 @@ export default function ProjectsPage() {
                                 </div>
 
                                 {tenderFlowLogs.length > 0 && (
-                                  <div className="pt-2 border-t border-black/15 flex flex-col gap-1">
-                                    <span className="text-[9px] font-black uppercase text-black/60">
-                                      RECENT TOKEN TRANSFERS (DONOR → ESCROW → NGO/VENDOR):
-                                    </span>
-                                    {tenderFlowLogs.map((tx) => (
-                                      <div
-                                        key={tx.id}
-                                        className="flex flex-wrap items-center justify-between gap-2 text-[10px] px-2 py-1 rounded bg-neutral-100 border border-black/20"
+                                  <div className="pt-2 border-t border-black/15 flex flex-col gap-1.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setShowFlowTransferFeed((v) => !v)}
+                                        className="text-[10px] font-black uppercase text-black/80 hover:text-black inline-flex items-center gap-1 cursor-pointer"
                                       >
-                                        <span className="font-bold text-black">
-                                          Tranche #{tx.trancheId}: {tx.fromParty} → {tx.toParty}
+                                        <span>
+                                          RECENT TOKEN TRANSFERS ({tenderFlowLogs.length})
                                         </span>
-                                        <div className="flex items-center gap-1.5">
-                                          <span className="font-black text-black">
-                                            {formatInr(tx.amount)}
+                                        {showFlowTransferFeed ? (
+                                          <ChevronUp className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <ChevronDown className="w-3.5 h-3.5" />
+                                        )}
+                                      </button>
+                                      <Link
+                                        href="/transactions"
+                                        className="text-[10px] font-bold text-black underline hover:opacity-75"
+                                      >
+                                        Open Full Ledger →
+                                      </Link>
+                                    </div>
+                                    {showFlowTransferFeed &&
+                                      tenderFlowLogs.map((tx) => (
+                                        <div
+                                          key={tx.id}
+                                          className="flex flex-wrap items-center justify-between gap-2 text-[10px] px-2 py-1 rounded bg-neutral-100 border border-black/20"
+                                        >
+                                          <span className="font-bold text-black">
+                                            Tranche #{tx.trancheId}: {tx.fromParty} → {tx.toParty}
                                           </span>
-                                          <span className="px-1.5 py-0.2 rounded border border-black bg-white text-[9px] font-black">
-                                            {tx.flowBucket}
-                                          </span>
-                                          {tx.hash && (
-                                            <span className="text-[9px] text-black/60">
-                                              {tx.hash.slice(0, 10)}...
+                                          <div className="flex items-center gap-1.5">
+                                            <span className="font-black text-black">
+                                              {formatInr(tx.amount)}
                                             </span>
-                                          )}
+                                            <span className="px-1.5 py-0.2 rounded border border-black bg-white text-[9px] font-black">
+                                              {tx.flowBucket}
+                                            </span>
+                                            {tx.hash && (
+                                              <span className="text-[9px] text-black/60">
+                                                {tx.hash.slice(0, 10)}...
+                                              </span>
+                                            )}
+                                          </div>
                                         </div>
-                                      </div>
-                                    ))}
+                                      ))}
                                   </div>
                                 )}
                               </div>
@@ -3157,9 +3663,26 @@ export default function ProjectsPage() {
 
                             {/* Feedback Notifications */}
                             {proofUploadSuccessMessage && (
-                              <div className="p-3 rounded-lg bg-emerald-100 border-2 border-emerald-600 font-mono text-xs text-emerald-950 font-bold flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                                <span>{proofUploadSuccessMessage}</span>
+                              <div className="p-3 rounded-lg bg-emerald-100 border-2 border-emerald-600 font-mono text-xs text-emerald-950 font-bold flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                                  <span>{proofUploadSuccessMessage}</span>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <Link
+                                    href={`/flow-tracer?tender=${activeTargetTender.tenderId}&tranche=${proofUploadTrancheId}&hash=${encodeURIComponent(proofUploadHash)}`}
+                                    className="px-2.5 py-1 rounded border border-black bg-charcoal text-primary font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
+                                  >
+                                    <span>Trace Flow</span>
+                                    <ArrowRight className="w-3 h-3" />
+                                  </Link>
+                                  <Link
+                                    href={`/transactions?hash=${encodeURIComponent(proofUploadHash)}`}
+                                    className="px-2.5 py-1 rounded border border-black bg-white text-black font-heading font-black text-[10px] uppercase"
+                                  >
+                                    Hash Log
+                                  </Link>
+                                </div>
                               </div>
                             )}
 
@@ -3170,47 +3693,63 @@ export default function ProjectsPage() {
                                     <ShieldAlert className="w-4 h-4 text-red-700 shrink-0" />
                                     <span>{proofUploadErrorMessage}</span>
                                   </div>
-                                  {(() => {
-                                    const activeFreezeKey = `${activeTargetTender.tenderId}-${proofUploadTrancheId}`;
-                                    const freezeRec = ledger.blockedTranches[activeFreezeKey];
-                                    const appealRec = ledger.trancheAppeals?.[activeFreezeKey];
-                                    if (!freezeRec?.isFrozen && freezeRec?.status !== "FROZEN" && freezeRec?.status !== "BLOCKED" && freezeRec?.status !== "APPEAL_PENDING") {
-                                      return null;
-                                    }
-                                    if (appealRec?.status === "APPEAL_PENDING" || appealRec?.status === "PENDING_DONOR_REVIEW") {
+                                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                    <Link
+                                      href={`/flow-tracer?tender=${activeTargetTender.tenderId}&tranche=${proofUploadTrancheId}&hash=${encodeURIComponent(proofUploadHash)}`}
+                                      className="btn-brutal px-2.5 py-1 rounded-lg border border-black bg-charcoal hover:bg-black text-primary font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
+                                    >
+                                      <Activity className="w-3 h-3" />
+                                      <span>Trace Hold</span>
+                                    </Link>
+                                    <Link
+                                      href={`/transactions?hash=${encodeURIComponent(proofUploadHash)}`}
+                                      className="btn-brutal px-2.5 py-1 rounded-lg border border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
+                                    >
+                                      <Hash className="w-3 h-3" />
+                                      <span>Donor Alerts</span>
+                                    </Link>
+                                    {(() => {
+                                      const activeFreezeKey = `${activeTargetTender.tenderId}-${proofUploadTrancheId}`;
+                                      const freezeRec = ledger.blockedTranches[activeFreezeKey];
+                                      const appealRec = ledger.trancheAppeals?.[activeFreezeKey];
+                                      if (!freezeRec?.isFrozen && freezeRec?.status !== "FROZEN" && freezeRec?.status !== "BLOCKED" && freezeRec?.status !== "APPEAL_PENDING") {
+                                        return null;
+                                      }
+                                      if (appealRec?.status === "APPEAL_PENDING" || appealRec?.status === "PENDING_DONOR_REVIEW") {
+                                        return (
+                                          <span className={`px-2.5 py-1 rounded-lg border-2 font-heading font-black text-[10px] uppercase shrink-0 ${SEMANTIC_BADGE_CLASSES.APPEAL_REVIEW}`}>
+                                            📩 APPEAL SUBMITTED
+                                          </span>
+                                        );
+                                      }
                                       return (
-                                        <span className="px-2.5 py-1 rounded-lg border-2 border-black bg-amber-300 text-black font-heading font-black text-[10px] uppercase shrink-0">
-                                          📩 APPEAL SUBMITTED
-                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            openReportAppealModal({
+                                              tenderId: activeTargetTender.tenderId,
+                                              trancheId: proofUploadTrancheId,
+                                              frozenAmount: freezeRec.frozenAmount || proofUploadClaimAmountInr,
+                                              flaggedHash: freezeRec.flaggedHash || proofUploadHash,
+                                              invoiceNo: freezeRec.invoiceNo || proofUploadBillRef,
+                                              vendorName: proofUploadVendorName || activeTargetTender.winningVendor,
+                                            })
+                                          }
+                                          className={`btn-brutal px-3.5 py-1.5 rounded-lg border-2 font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer shrink-0 ${SEMANTIC_BUTTON_CLASSES.APPEAL_REVIEW}`}
+                                        >
+                                          <Flag className="w-3.5 h-3.5" />
+                                          <span>REPORT</span>
+                                        </button>
                                       );
-                                    }
-                                    return (
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          openReportAppealModal({
-                                            tenderId: activeTargetTender.tenderId,
-                                            trancheId: proofUploadTrancheId,
-                                            frozenAmount: freezeRec.frozenAmount || proofUploadClaimAmountInr,
-                                            flaggedHash: freezeRec.flaggedHash || proofUploadHash,
-                                            invoiceNo: freezeRec.invoiceNo || proofUploadBillRef,
-                                            vendorName: proofUploadVendorName || activeTargetTender.winningVendor,
-                                          })
-                                        }
-                                        className="btn-brutal px-3.5 py-1.5 rounded-lg border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer shrink-0"
-                                      >
-                                        <Flag className="w-3.5 h-3.5 text-black" />
-                                        <span>REPORT</span>
-                                      </button>
-                                    );
-                                  })()}
+                                    })()}
+                                  </div>
                                 </div>
                               </div>
                             )}
 
                             {appealToastSuccess && (
-                              <div className="p-3 rounded-lg bg-amber-100 border-2 border-black font-mono text-xs text-black font-bold flex items-center gap-2">
-                                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                              <div className="p-3 rounded-lg bg-blue-50 border-2 border-blue-700 font-mono text-xs text-blue-950 font-bold flex items-center gap-2">
+                                <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0" />
                                 <span>{appealToastSuccess}</span>
                               </div>
                             )}
@@ -3342,25 +3881,26 @@ export default function ProjectsPage() {
                       <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t-2 border-black">
                         <button
                           type="button"
-                          onClick={() => setFundingStep(1)}
+                          onClick={() => setDirectoryScreen("TENDERS")}
                           className="btn-brutal px-4 py-2.5 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
                         >
                           <ArrowLeft className="w-4 h-4 text-black" />
-                          <span>← BACK TO ACTIVE TENDERS</span>
+                          <span>Back to Tenders</span>
                         </button>
 
                         <button
                           type="button"
                           disabled={tenderRemainingInr <= 0}
                           onClick={() => {
+                            setSelectedFundingTender(activeTargetTender);
                             setSelectedTargetTranche(2);
-                            setFundingStep(3);
+                            setDirectoryScreen("PAYMENT");
                           }}
                           className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-sm px-6 py-3 rounded-xl uppercase tracking-tight flex items-center justify-center gap-2 shadow-brutal cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <span>
                             {tenderRemainingInr > 0
-                              ? `FUND NEXT OPEN TRANCHE (TRANCHE #2: ₹${formatInr(m2Inr)}) →`
+                              ? `Continue to Payment (Tranche #2: ₹${formatInr(m2Inr)}) →`
                               : "✓ TENDER 100% FULLY FUNDED"}
                           </span>
                           <ArrowRight className="w-4 h-4 text-black" />
@@ -3370,35 +3910,77 @@ export default function ProjectsPage() {
                   );
                 })()}
               </div>
+              )
             )}
 
             {/* ══════════════════════════════════════════════════════════════
-                STEP 3: PAYMENT SCREEN (ZERO GAS RELAYER & DYNAMIC QR)
+                SCREEN D: PAYMENT SCREEN (BOUND TO SELECTED TENDER + EMPTY GUARD)
                ══════════════════════════════════════════════════════════════ */}
-            {fundingStep === 3 && (
-              <div className="card-brutal p-6 sm:p-8 rounded-2xl flex flex-col gap-6 border-2 border-black shadow-brutal-lg bg-white">
-                {/* Header with Back to Tranches Button */}
-                <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
-                  <div className="flex items-center gap-3">
+            {directoryScreen === "PAYMENT" && (
+              !selectedFundingTender ? (
+                <div className="card-brutal p-8 sm:p-12 rounded-2xl border-2 border-black bg-white shadow-brutal-lg flex flex-col items-center text-center gap-4 max-w-2xl mx-auto my-4 font-mono">
+                  <div className="w-14 h-14 rounded-2xl border-2 border-amber-700 bg-amber-100 flex items-center justify-center shadow-brutal-sm">
+                    <Lock className="w-7 h-7 text-amber-900" />
+                  </div>
+                  <span className="bg-amber-200 text-amber-950 text-[10px] font-black px-2.5 py-0.5 rounded border border-amber-800 uppercase">
+                    PAYMENT REQUIRES A BOUND TENDER
+                  </span>
+                  <h2 className="font-heading font-black text-xl sm:text-2xl uppercase text-black">
+                    NO TENDER SELECTED FOR PAYMENT
+                  </h2>
+                  <p className="font-body text-xs sm:text-sm text-black/70 max-w-md leading-relaxed">
+                    Every escrow contribution must be cryptographically bound to a specific procurement tender and verified vendor cap. Select a tender from Available Tenders first.
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
                     <button
                       type="button"
-                      onClick={() => setFundingStep(2)}
+                      onClick={() => setDirectoryScreen("TENDERS")}
+                      className="btn-brutal px-5 py-3 rounded-xl border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs uppercase flex items-center gap-2 shadow-brutal-sm cursor-pointer"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>Back to Available Tenders</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDirectoryScreen("PROJECTS")}
+                      className="btn-brutal px-4 py-3 rounded-xl border-2 border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs uppercase cursor-pointer"
+                    >
+                      Browse Projects
+                    </button>
+                  </div>
+                </div>
+              ) : (
+              <div className="card-brutal p-6 sm:p-8 rounded-2xl flex flex-col gap-6 border-2 border-black shadow-brutal-lg bg-white">
+                {/* Header with Back to Tenders & Flow Navigation */}
+                <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setDirectoryScreen("TENDERS")}
                       className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
                     >
                       <ArrowLeft className="w-4 h-4 text-black" />
-                      <span>← BACK TO TRANCHES</span>
+                      <span>Back to Tenders</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDirectoryScreen("TRANCHES")}
+                      className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-neutral-100 hover:bg-neutral-200 font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-2xs cursor-pointer"
+                    >
+                      <Layers className="w-3.5 h-3.5 text-black" />
+                      <span>Inspect Tranches</span>
                     </button>
                     <div>
-                      <div className="flex items-center gap-2">
-                        <span className="bg-charcoal text-white text-[10px] font-mono font-black px-2 py-0.5 rounded border border-black uppercase">
-                          STEP 3 OF 3
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="bg-emerald-200 text-emerald-950 text-[10px] font-mono font-black px-2 py-0.5 rounded border border-emerald-800 uppercase">
+                          ESCROW CHECKOUT · ZERO GAS
                         </span>
                         <h2 className="font-heading font-black text-2xl uppercase tracking-tight text-black">
-                          CONTRIBUTE TO TENDER #{activeTargetTender.tenderId}
+                          CONTRIBUTE TO TENDER #{selectedFundingTender.tenderId}
                         </h2>
                       </div>
                       <p className="font-mono text-xs text-black/70 pt-0.5">
-                        Direct on-chain escrow contribution pre-bound to Tender #{activeTargetTender.tenderId}. Instant 80G tax receipt and zero gas fees.
+                        Direct on-chain escrow contribution pre-bound to Tender #{selectedFundingTender.tenderId}. Instant 80G tax receipt and zero gas fees.
                       </p>
                     </div>
                   </div>
@@ -3506,27 +4088,37 @@ export default function ProjectsPage() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between pt-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                       <button
                         type="button"
                         onClick={() => {
                           setTenderFundReceipt(null);
-                          setFundingStep(1);
+                          setDirectoryScreen("TENDERS");
                         }}
                         className="btn-brutal bg-white hover:bg-sage text-black font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
                       >
                         <ArrowLeft className="w-4 h-4 text-black" />
-                        <span>← BACK TO ACTIVE TENDERS</span>
+                        <span>Back to Tenders</span>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={handleDownloadReceipt}
-                        className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
-                      >
-                        <Download className="w-4 h-4 text-black" />
-                        <span>DOWNLOAD JSON RECEIPT</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/flow-tracer?tender=${tenderFundReceipt.tenderId}&hash=${encodeURIComponent(tenderFundReceipt.txHash)}`}
+                          className="btn-brutal bg-charcoal hover:bg-black text-primary font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs"
+                        >
+                          <Activity className="w-4 h-4" />
+                          <span>Trace Escrow Flow →</span>
+                        </Link>
+
+                        <button
+                          type="button"
+                          onClick={handleDownloadReceipt}
+                          className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                        >
+                          <Download className="w-4 h-4 text-black" />
+                          <span>DOWNLOAD JSON RECEIPT</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ) : (
@@ -3853,6 +4445,7 @@ export default function ProjectsPage() {
                   </>
                 )}
               </div>
+              )
             )}
 
         {/* ── NGO PORTAL: OPERATIONS DECK (PAYMENT LINKS & INVOICE CLAIMS) ──── */}
@@ -4068,96 +4661,6 @@ export default function ProjectsPage() {
           </div>
         )}
 
-        {/* ── NGO PORTAL: CONFIGURE NEW CAMPAIGN PANEL ───────────── */}
-        {activeRole === "NGO" && (
-          <div className="card-brutal p-6 sm:p-7 rounded-2xl flex flex-col gap-5 border-2 border-black shadow-brutal-lg">
-            <div className="flex items-center justify-between pb-3 border-b-2 border-black">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-primary border-2 border-black flex items-center justify-center font-heading font-black">
-                  <PlusCircle className="w-4 h-4 text-black" />
-                </div>
-                <div>
-                  <h3 className="font-heading font-black text-lg text-black uppercase">
-                    CONFIGURE NEW COLLECTION CAMPAIGN
-                  </h3>
-                  <span className="font-mono text-[10px] text-black/60 font-bold uppercase">
-                    Set target budget, purpose earmark, and milestone tranche schedule
-                  </span>
-                </div>
-              </div>
-              <span className="bg-sage text-black font-mono text-[10px] font-black px-2 py-0.5 rounded border border-black uppercase">
-                Smart Escrow Linked
-              </span>
-            </div>
-
-            <form onSubmit={handleSaveCampaign} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 font-mono text-xs">
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] uppercase font-bold text-black/70">Campaign Title:</label>
-                <input
-                  type="text"
-                  value={campaignTitle}
-                  onChange={(e) => setCampaignTitle(e.target.value)}
-                  className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] uppercase font-bold text-black/70">Purpose Earmark:</label>
-                <select
-                  value={earmarkCategory}
-                  onChange={(e) => setEarmarkCategory(e.target.value)}
-                  className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
-                >
-                  <option value="Water Infrastructure">Water Infrastructure</option>
-                  <option value="Healthcare & Triage">Healthcare &amp; Triage</option>
-                  <option value="Rural Education">Rural Education</option>
-                  <option value="Disaster Relief">Disaster Relief</option>
-                </select>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] uppercase font-bold text-black/70">Target Budget (ETH):</label>
-                <input
-                  type="number"
-                  step="5"
-                  value={targetBudgetEth}
-                  onChange={(e) => setTargetBudgetEth(parseFloat(e.target.value))}
-                  className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] uppercase font-bold text-black/70">NGO FCRA Reg / Tax ID:</label>
-                <input
-                  type="text"
-                  value={ngoTaxId}
-                  onChange={(e) => setNgoTaxId(e.target.value)}
-                  className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
-                />
-              </div>
-
-              <div className="col-span-full flex items-center justify-between pt-2 border-t border-black/20">
-                {savedSuccess ? (
-                  <div className="flex items-center gap-1.5 text-emerald-800 font-extrabold text-xs">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                    <span>✓ Campaign Parameters Anchored to PurposeBoundEscrow.sol!</span>
-                  </div>
-                ) : (
-                  <p className="font-mono text-xs text-black/60">
-                    Parameters enforce on-chain cryptographic earmark verification (`keccak256(category)`).
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-lg border-2 border-black uppercase tracking-tight shadow-brutal-sm cursor-pointer"
-                >
-                  SAVE &amp; ANCHOR CAMPAIGN
-                </button>
-              </div>
-            </form>
-          </div>
-        )}
         </>
         ) : projectsViewMode === "TESTBED" ? (
           <TrancheMilestoneTestbed
@@ -4472,8 +4975,9 @@ export default function ProjectsPage() {
                 type="button"
                 onClick={() => {
                   setPreviewEvidence(null);
+                  setSelectedFundingTender(activeTargetTender);
                   setSelectedTargetTranche(2);
-                  setFundingStep(3);
+                  setDirectoryScreen("PAYMENT");
                 }}
                 className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs sm:text-sm px-5 py-2.5 rounded-xl border-2 border-black uppercase flex items-center gap-2 shadow-brutal cursor-pointer"
               >
@@ -4492,10 +4996,12 @@ export default function ProjectsPage() {
             onSubmit={handleSubmitAppealForm}
             className="w-full max-w-xl bg-white border-2 border-black rounded-2xl shadow-brutal-lg p-5 sm:p-6 flex flex-col gap-4 max-h-[90vh] overflow-y-auto"
           >
-            <div className="flex items-center justify-between pb-3 border-b-2 border-black">
+            <div className="flex items-center justify-between pb-3 border-b-2 border-blue-700">
               <div className="flex items-center gap-2">
-                <Flag className="w-5 h-5 text-red-700 shrink-0" />
-                <span className="font-heading font-black text-base sm:text-lg uppercase text-black">
+                <div className="p-1.5 rounded-lg bg-blue-600 text-white border border-black">
+                  <Flag className="w-4 h-4 shrink-0" />
+                </div>
+                <span className="font-heading font-black text-base sm:text-lg uppercase text-blue-950">
                   NGO TRANCHE UNFREEZE APPEAL APPLICATION
                 </span>
               </div>
@@ -4508,15 +5014,15 @@ export default function ProjectsPage() {
               </button>
             </div>
 
-            <p className="font-body text-xs text-black/80 leading-relaxed">
+            <p className="font-body text-xs text-blue-950 bg-blue-50 border border-blue-300 rounded-lg p-2.5 leading-relaxed">
               Submit a formal explanation for donors explaining why this automatically frozen tranche should be reviewed and unfrozen.
             </p>
 
             {/* Read-Only Reference Fields */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="p-3 rounded-xl border-2 border-black bg-neutral-100">
-                <span className="text-[10px] font-bold uppercase text-black/60 block">Target Tranche ID:</span>
-                <span className="font-black text-sm text-black">
+              <div className="p-3 rounded-xl border-2 border-blue-700 bg-blue-50">
+                <span className="text-[10px] font-bold uppercase text-blue-800 block">Target Tranche ID:</span>
+                <span className="font-black text-sm text-blue-950">
                   Tender #{reportModalTarget.tenderId} · Tranche #{reportModalTarget.trancheId}
                 </span>
               </div>
@@ -4566,7 +5072,7 @@ export default function ProjectsPage() {
               <button
                 type="submit"
                 disabled={appealSubmitting}
-                className="btn-brutal px-5 py-2.5 rounded-xl border-2 border-black bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-sm cursor-pointer disabled:opacity-50"
+                className={`btn-brutal px-5 py-2.5 rounded-xl border-2 font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-sm cursor-pointer disabled:opacity-50 ${SEMANTIC_BUTTON_CLASSES.APPEAL_REVIEW}`}
               >
                 <Send className="w-3.5 h-3.5" />
                 <span>{appealSubmitting ? "SUBMITTING APPEAL..." : "SUBMIT APPEAL TO DONORS →"}</span>
@@ -4576,5 +5082,19 @@ export default function ProjectsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function ProjectsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="w-full bg-dot-pattern min-h-screen flex items-center justify-center font-mono text-xs font-bold uppercase text-black/70">
+          Loading Projects &amp; Escrow Portal...
+        </div>
+      }
+    >
+      <ProjectsPageInner />
+    </Suspense>
   );
 }

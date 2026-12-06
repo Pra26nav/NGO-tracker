@@ -7,16 +7,14 @@ import {
   Bookmark,
   FolderKanban,
   ArrowRight,
+  ArrowLeft,
   Trash2,
-  ExternalLink,
-  ShieldCheck,
-  EyeOff,
-  Coins,
+  Activity,
 } from "lucide-react";
 
 export default function WatchlistPage() {
   const ledger = useLedger();
-  const { watchlist, removeFromWatchlist, clearWatchlist } = ledger;
+  const { watchlist, removeFromWatchlist, clearWatchlist, isNgoView } = ledger;
 
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-20">
@@ -30,16 +28,39 @@ export default function WatchlistPage() {
               <span className="truncate">PROJECT WATCHLIST // TRACKED VIEWED INITIATIVES</span>
             </div>
 
-            {watchlist.length > 0 && (
-              <button
-                type="button"
-                onClick={clearWatchlist}
-                className="btn-brutal px-3 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-red-50 text-red-900 font-mono text-xs font-bold uppercase shadow-brutal-2xs cursor-pointer flex items-center gap-1.5"
+            <div className="flex items-center gap-2 flex-wrap">
+              <Link
+                href="/dashboard"
+                className="btn-brutal px-3 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-[11px] uppercase shadow-brutal-2xs inline-flex items-center gap-1.5 transition-all"
               >
-                <Trash2 className="w-3.5 h-3.5 text-red-700" />
-                <span>Clear Watchlist</span>
-              </button>
-            )}
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Dashboard</span>
+              </Link>
+              <Link
+                href="/projects?view=TESTBED"
+                className="btn-brutal px-3 py-1.5 rounded-lg border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-[11px] uppercase shadow-brutal-2xs inline-flex items-center gap-1.5 transition-all"
+              >
+                <FolderKanban className="w-3.5 h-3.5" />
+                <span>{isNgoView ? "Upload Proofs" : "Projects & Tenders"}</span>
+              </Link>
+              <Link
+                href="/flow-tracer"
+                className="btn-brutal px-3 py-1.5 rounded-lg border-2 border-black bg-neutral-100 hover:bg-neutral-200 text-black font-heading font-black text-[11px] uppercase shadow-brutal-2xs inline-flex items-center gap-1.5 transition-all"
+              >
+                <Activity className="w-3.5 h-3.5" />
+                <span>Flow Tracer</span>
+              </Link>
+              {watchlist.length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearWatchlist}
+                  className="btn-brutal px-3 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-red-50 text-red-900 font-mono text-xs font-bold uppercase shadow-brutal-2xs cursor-pointer flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-red-700" />
+                  <span>Clear</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-4">
@@ -79,14 +100,23 @@ export default function WatchlistPage() {
               </p>
             </div>
 
-            <Link
-              href="/projects"
-              className="btn-brutal px-5 py-3 rounded-xl border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-xs uppercase shadow-brutal flex items-center gap-2 hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer"
-            >
-              <FolderKanban className="w-4 h-4 text-black" />
-              <span>Browse Projects &amp; Tenders</span>
-              <ArrowRight className="w-4 h-4 text-black" />
-            </Link>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <Link
+                href="/projects#tenders"
+                className="btn-brutal px-5 py-3 rounded-xl border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-xs uppercase shadow-brutal flex items-center gap-2 hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer"
+              >
+                <FolderKanban className="w-4 h-4 text-black" />
+                <span>Browse Projects &amp; Tenders</span>
+                <ArrowRight className="w-4 h-4 text-black" />
+              </Link>
+              <Link
+                href="/dashboard"
+                className="btn-brutal px-4 py-3 rounded-xl border-2 border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs uppercase shadow-brutal-sm flex items-center gap-2 transition-all"
+              >
+                <ArrowLeft className="w-4 h-4 text-black" />
+                <span>Back to Dashboard</span>
+              </Link>
+            </div>
           </div>
         ) : (
           /* Populated Watchlist Grid */
@@ -140,10 +170,19 @@ export default function WatchlistPage() {
                   </button>
 
                   <Link
-                    href={`/projects#tenders`}
+                    href={`/flow-tracer?tender=${item.tenderId}`}
+                    className="btn-brutal py-2 px-3 rounded-lg border-2 border-black bg-neutral-100 hover:bg-neutral-200 text-black font-heading font-black text-xs uppercase shadow-brutal-2xs flex items-center justify-center gap-1 transition-all"
+                    title="Trace Escrow Flow"
+                  >
+                    <Activity className="w-3.5 h-3.5 text-black" />
+                    <span>Trace</span>
+                  </Link>
+
+                  <Link
+                    href={`/projects?tender=${item.tenderId}&view=TESTBED`}
                     className="btn-brutal flex-1 py-2 px-3 rounded-lg border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-xs uppercase shadow-brutal-xs flex items-center justify-center gap-1.5 transition-all text-center"
                   >
-                    <span>Open Tender</span>
+                    <span>{isNgoView ? "Submit Proof" : "Fund & Review"}</span>
                     <ArrowRight className="w-3.5 h-3.5 text-black" />
                   </Link>
                 </div>
