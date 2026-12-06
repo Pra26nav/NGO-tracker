@@ -4,8 +4,7 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useLedger } from "@/context/ledger-context";
-import { useEscrowContract } from "@/lib/contracts/useEscrowContract";
-import { ethToInr, formatInr } from "@/lib/currency";
+import { formatInr } from "@/lib/currency";
 import { VERIFIER_API_BASE } from "@/lib/api-sync";
 import { ConnectWalletButton } from "@/components/ConnectWalletButton";
 import {
@@ -45,13 +44,33 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
   const router = useRouter();
   const ledger = useLedger();
   const { activeRole, apiSyncStatus, backendHealth } = ledger;
-  const { vaultBalanceEth, isFrozen } = useEscrowContract();
 
   const isAuth = pathname === "/auth" || pathname === "/login";
 
   // Navigation & Drawer State
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [projectsExpanded, setProjectsExpanded] = useState(true);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  // Hydrate persisted desktop sidebar collapsed preference
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("bhl_sidebar_collapsed");
+      if (saved === "true") {
+        setSidebarCollapsed(true);
+      }
+    } catch {}
+  }, []);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("bhl_sidebar_collapsed", String(next));
+      } catch {}
+      return next;
+    });
+  };
 
   // Notification Popover State
   const [isNotifOpen, setIsNotifOpen] = useState(false);
@@ -290,60 +309,72 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
     }, 800);
   };
 
-  // Reusable Sidebar Content Component
-  const renderSidebarContent = () => (
+  // Reusable Sidebar Content Component (supports expanded ~250px vs collapsed ~68px icon rail)
+  const renderSidebarContent = (collapsed = false) => (
     <div className="flex flex-col justify-between h-full font-mono text-xs select-none">
       {/* Upper Navigation Cluster */}
-      <div className="flex flex-col gap-2.5">
-        {/* Section Label */}
-        <div className="px-2 pt-1">
-          <span className="text-[10px] font-black uppercase text-black/50 tracking-wider">
-            WORKSPACE NAVIGATION
-          </span>
-        </div>
+      <div className={`flex flex-col ${collapsed ? "gap-2 items-center" : "gap-2.5"}`}>
+        {/* Section Label (hidden when collapsed) */}
+        {!collapsed && (
+          <div className="px-2 pt-1">
+            <span className="text-[10px] font-black uppercase text-black/50 tracking-wider">
+              WORKSPACE NAVIGATION
+            </span>
+          </div>
+        )}
 
-        {/* 1. Home (Top of Sidebar) */}
+        {/* 1. Home */}
         <Link
           href="/"
           onClick={() => setMobileMenuOpen(false)}
-          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+          title="Home"
+          aria-label="Home"
+          className={`flex items-center rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+            collapsed ? "w-11 h-11 justify-center p-0" : "w-full gap-2.5 px-3 py-2"
+          } ${
             isHomeActive
               ? "bg-black text-white"
               : "bg-white text-black hover:bg-neutral-100"
           }`}
         >
           <Home className={`w-4 h-4 shrink-0 ${isHomeActive ? "text-primary" : "text-black"}`} />
-          <span className="truncate">HOME</span>
+          {!collapsed && <span className="truncate">HOME</span>}
         </Link>
 
         {/* 2. Projects & Funding Group */}
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-1 w-full">
+        <div className={`flex flex-col gap-1 ${collapsed ? "items-center" : "w-full"}`}>
+          <div className={`flex items-center gap-1 ${collapsed ? "justify-center" : "w-full"}`}>
             <Link
               href="/projects"
               onClick={() => setMobileMenuOpen(false)}
-              className={`flex-1 flex items-center gap-2.5 px-3 py-2 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+              title="Projects & Funding"
+              aria-label="Projects & Funding"
+              className={`flex items-center rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+                collapsed ? "w-11 h-11 justify-center p-0" : "flex-1 gap-2.5 px-3 py-2"
+              } ${
                 isProjectsActive
                   ? "bg-black text-white"
                   : "bg-white text-black hover:bg-neutral-100"
               }`}
             >
               <FolderKanban className={`w-4 h-4 shrink-0 ${isProjectsActive ? "text-primary" : "text-black"}`} />
-              <span className="truncate">PROJECTS &amp; FUNDING</span>
+              {!collapsed && <span className="truncate">PROJECTS &amp; FUNDING</span>}
             </Link>
-            <button
-              type="button"
-              onClick={() => setProjectsExpanded((prev) => !prev)}
-              className="p-2 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 shadow-brutal-2xs cursor-pointer shrink-0"
-              title="Toggle Sub-Links"
-              aria-label="Toggle Sub-Links"
-            >
-              {projectsExpanded ? <ChevronDown className="w-3.5 h-3.5 text-black" /> : <ChevronRight className="w-3.5 h-3.5 text-black" />}
-            </button>
+            {!collapsed && (
+              <button
+                type="button"
+                onClick={() => setProjectsExpanded((prev) => !prev)}
+                className="p-2 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 shadow-brutal-2xs cursor-pointer shrink-0"
+                title="Toggle Sub-Links"
+                aria-label="Toggle Sub-Links"
+              >
+                {projectsExpanded ? <ChevronDown className="w-3.5 h-3.5 text-black" /> : <ChevronRight className="w-3.5 h-3.5 text-black" />}
+              </button>
+            )}
           </div>
 
-          {/* Sub-links for Projects and Tenders */}
-          {projectsExpanded && (
+          {/* Sub-links for Projects and Tenders (expanded mode only) */}
+          {!collapsed && projectsExpanded && (
             <div className="flex flex-col gap-1 pl-3.5 border-l-2 border-black/20 ml-3 pt-1">
               <Link
                 href="/projects#projects"
@@ -369,7 +400,11 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
         <Link
           href="/watchlist"
           onClick={() => setMobileMenuOpen(false)}
-          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+          title={`Watchlist (${ledger.watchlist.length})`}
+          aria-label="Watchlist"
+          className={`flex items-center rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+            collapsed ? "w-11 h-11 justify-center p-0" : "w-full justify-between gap-2 px-3 py-2"
+          } ${
             isWatchlistActive
               ? "bg-black text-white"
               : "bg-white text-black hover:bg-neutral-100"
@@ -377,9 +412,9 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <Bookmark className={`w-4 h-4 shrink-0 ${isWatchlistActive ? "text-primary" : "text-emerald-700"}`} />
-            <span className="truncate">WATCHLIST</span>
+            {!collapsed && <span className="truncate">WATCHLIST</span>}
           </div>
-          {ledger.watchlist.length > 0 && (
+          {!collapsed && ledger.watchlist.length > 0 && (
             <span
               className={`text-[9px] font-mono font-black px-1.5 py-0.5 rounded border border-black uppercase shrink-0 ${
                 isWatchlistActive ? "bg-primary text-black" : "bg-neutral-200 text-black"
@@ -394,7 +429,11 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
         <Link
           href="/dashboard"
           onClick={() => setMobileMenuOpen(false)}
-          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+          title={`Dashboard (${ledger.fundedProjects.length})`}
+          aria-label="Dashboard"
+          className={`flex items-center rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+            collapsed ? "w-11 h-11 justify-center p-0" : "w-full justify-between gap-2 px-3 py-2"
+          } ${
             isDashboardActive
               ? "bg-black text-white"
               : "bg-white text-black hover:bg-neutral-100"
@@ -402,9 +441,9 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <LayoutDashboard className={`w-4 h-4 shrink-0 ${isDashboardActive ? "text-primary" : "text-amber-700"}`} />
-            <span className="truncate">DASHBOARD</span>
+            {!collapsed && <span className="truncate">DASHBOARD</span>}
           </div>
-          {ledger.fundedProjects.length > 0 && (
+          {!collapsed && ledger.fundedProjects.length > 0 && (
             <span
               className={`text-[9px] font-mono font-black px-1.5 py-0.5 rounded border border-black uppercase shrink-0 ${
                 isDashboardActive ? "bg-primary text-black" : "bg-emerald-300 text-black"
@@ -419,118 +458,116 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
         <Link
           href="/transactions"
           onClick={() => setMobileMenuOpen(false)}
-          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+          title="Transaction History"
+          aria-label="Transaction History"
+          className={`flex items-center rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+            collapsed ? "w-11 h-11 justify-center p-0" : "w-full gap-2.5 px-3 py-2"
+          } ${
             isTxHistoryActive
               ? "bg-black text-white"
               : "bg-white text-black hover:bg-neutral-100"
           }`}
         >
           <ReceiptText className={`w-4 h-4 shrink-0 ${isTxHistoryActive ? "text-primary" : "text-black"}`} />
-          <span className="truncate">TRANSACTION HISTORY</span>
+          {!collapsed && <span className="truncate">TRANSACTION HISTORY</span>}
         </Link>
 
         {/* 6. Live Fund Flow */}
         <Link
           href="/flow-tracer"
           onClick={() => setMobileMenuOpen(false)}
-          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+          title="Live Fund Flow"
+          aria-label="Live Fund Flow"
+          className={`flex items-center rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+            collapsed ? "w-11 h-11 justify-center p-0" : "w-full gap-2.5 px-3 py-2"
+          } ${
             isFlowActive
               ? "bg-black text-white"
               : "bg-white text-black hover:bg-neutral-100"
           }`}
         >
           <Activity className={`w-4 h-4 shrink-0 ${isFlowActive ? "text-primary" : "text-black"}`} />
-          <span className="truncate">LIVE FUND FLOW</span>
+          {!collapsed && <span className="truncate">LIVE FUND FLOW</span>}
         </Link>
 
-        {/* 6. Audit & Compliance */}
+        {/* 7. Audit & Compliance */}
         <Link
           href="/audit"
           onClick={() => setMobileMenuOpen(false)}
-          className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+          title="Audit & Compliance"
+          aria-label="Audit & Compliance"
+          className={`flex items-center rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight transition-all shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] ${
+            collapsed ? "w-11 h-11 justify-center p-0" : "w-full gap-2.5 px-3 py-2"
+          } ${
             isAuditActive
               ? "bg-black text-white"
               : "bg-white text-black hover:bg-neutral-100"
           }`}
         >
           <ShieldCheck className={`w-4 h-4 shrink-0 ${isAuditActive ? "text-primary" : "text-black"}`} />
-          <span className="truncate">AUDIT &amp; COMPLIANCE</span>
+          {!collapsed && <span className="truncate">AUDIT &amp; COMPLIANCE</span>}
         </Link>
 
-        {/* 7. Link Bank & UPI */}
+        {/* 8. Link Bank & UPI */}
         <button
           type="button"
           onClick={() => {
             ledger.setIsBankModalOpen(true);
             setMobileMenuOpen(false);
           }}
-          className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight bg-sage/30 hover:bg-sage text-black shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer text-left"
+          title={ledger.userProfile.isLinked || ledger.userProfile.isSaved ? "Bank & UPI Linked" : "Link Bank & UPI"}
+          aria-label="Link Bank & UPI"
+          className={`flex items-center rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight bg-sage/30 hover:bg-sage text-black shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer ${
+            collapsed ? "w-11 h-11 justify-center p-0" : "w-full justify-between gap-2 px-3 py-2 text-left"
+          }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <Landmark className="w-4 h-4 text-emerald-800 shrink-0" />
-            <span className="truncate">LINK BANK &amp; UPI</span>
+            {!collapsed && <span className="truncate">LINK BANK &amp; UPI</span>}
           </div>
-          <span
-            className={`text-[9px] font-mono font-black px-1.5 py-0.5 rounded border border-black uppercase shrink-0 ${
-              ledger.userProfile.isLinked || ledger.userProfile.isSaved
-                ? "bg-emerald-400 text-black"
-                : "bg-neutral-200 text-black/70"
-            }`}
-          >
-            {ledger.userProfile.isLinked || ledger.userProfile.isSaved ? "LINKED" : "SETUP"}
-          </span>
+          {!collapsed && (
+            <span
+              className={`text-[9px] font-mono font-black px-1.5 py-0.5 rounded border border-black uppercase shrink-0 ${
+                ledger.userProfile.isLinked || ledger.userProfile.isSaved
+                  ? "bg-emerald-400 text-black"
+                  : "bg-neutral-200 text-black/70"
+              }`}
+            >
+              {ledger.userProfile.isLinked || ledger.userProfile.isSaved ? "LINKED" : "SETUP"}
+            </span>
+          )}
         </button>
       </div>
 
-      {/* Bottom Pinned Controls: Settings & Logout */}
-      <div className="pt-3 border-t-2 border-black flex flex-col gap-2">
-        {/* Active Session & Cloud DB Engine Status Pill */}
-        <div className="p-2.5 rounded-lg border-2 border-black bg-neutral-100 flex flex-col gap-1 text-[10px] font-mono">
-          {ledger.isAuthenticated && ledger.session ? (
-            <>
+      {/* Bottom Pinned Controls: Session (expanded only), Settings & Logout */}
+      <div className={`pt-3 border-t-2 border-black flex flex-col gap-2 ${collapsed ? "items-center" : "w-full"}`}>
+        {/* Compact Active Session Pill (hidden when collapsed, no DB ENGINE badge) */}
+        {!collapsed && (
+          <div className="p-2.5 rounded-lg border-2 border-black bg-neutral-100 flex flex-col gap-1 text-[10px] font-mono">
+            {ledger.isAuthenticated && ledger.session ? (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-black/60 uppercase">ACTIVE SESSION</span>
+                  <span
+                    className={`px-1.5 py-0.2 rounded border border-black font-black text-[9px] uppercase ${
+                      ledger.session.role === "DONOR" ? "bg-emerald-200 text-emerald-950" : "bg-primary text-black"
+                    }`}
+                  >
+                    {ledger.session.role}
+                  </span>
+                </div>
+                <span className="font-black text-black truncate">{ledger.session.userId}</span>
+              </>
+            ) : (
               <div className="flex items-center justify-between">
-                <span className="font-bold text-black/60 uppercase">ACTIVE SESSION</span>
-                <span
-                  className={`px-1.5 py-0.2 rounded border border-black font-black text-[9px] uppercase ${
-                    ledger.session.role === "DONOR" ? "bg-emerald-200 text-emerald-950" : "bg-primary text-black"
-                  }`}
-                >
-                  {ledger.session.role}
+                <span className="font-bold text-black/60 uppercase">SESSION</span>
+                <span className="px-1.5 py-0.2 rounded border border-black font-black text-[9px] uppercase bg-white text-black/70">
+                  GUEST
                 </span>
               </div>
-              <span className="font-black text-black truncate">{ledger.session.userId}</span>
-            </>
-          ) : (
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-black/60 uppercase">VERIFIER SYNC</span>
-              <span className="px-1.5 py-0.2 rounded border border-black font-black text-[9px] uppercase bg-white text-black/70">
-                GUEST
-              </span>
-            </div>
-          )}
-          <div className="flex items-center justify-between pt-1 border-t border-black/10 text-[9px] gap-1">
-            <span className="text-black/50 uppercase shrink-0">DB ENGINE:</span>
-            <span
-              className={`font-black truncate px-1.5 py-0.2 rounded border border-black ${
-                apiSyncStatus.isWaking || apiSyncStatus.mode === "checking"
-                  ? "bg-amber-200 text-black animate-pulse"
-                  : backendHealth.online && backendHealth.mongodbConnected
-                  ? "bg-emerald-200 text-emerald-950"
-                  : backendHealth.online
-                  ? "bg-amber-200 text-amber-950"
-                  : "bg-rose-200 text-rose-950"
-              }`}
-            >
-              {apiSyncStatus.isWaking || apiSyncStatus.mode === "checking"
-                ? "WAKING CLOUD DB..."
-                : backendHealth.online && backendHealth.mongodbConnected
-                ? "MONGODB ATLAS"
-                : backendHealth.online
-                ? "IN-MEMORY FALLBACK"
-                : "OFFLINE (LOCAL)"}
-            </span>
+            )}
           </div>
-        </div>
+        )}
 
         {/* Settings Action Button */}
         <button
@@ -539,13 +576,17 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
             ledger.setIsSettingsModalOpen(true);
             setMobileMenuOpen(false);
           }}
-          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight bg-white hover:bg-neutral-100 text-black shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer"
+          title="Settings"
+          aria-label="Settings"
+          className={`flex items-center rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight bg-white hover:bg-neutral-100 text-black shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer ${
+            collapsed ? "w-11 h-11 justify-center p-0" : "w-full gap-2.5 px-3 py-2"
+          }`}
         >
           <Settings className="w-4 h-4 text-black shrink-0" />
-          <span>SETTINGS</span>
+          {!collapsed && <span>SETTINGS</span>}
         </button>
 
-        {/* Logout Action Button */}
+        {/* Logout / Login Action Button */}
         {ledger.isAuthenticated ? (
           <button
             type="button"
@@ -554,19 +595,27 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
               setMobileMenuOpen(false);
               router.push("/auth");
             }}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight bg-red-100 hover:bg-red-200 text-red-950 shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer"
+            title="Logout"
+            aria-label="Logout"
+            className={`flex items-center rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight bg-red-100 hover:bg-red-200 text-red-950 shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] transition-all cursor-pointer ${
+              collapsed ? "w-11 h-11 justify-center p-0" : "w-full gap-2.5 px-3 py-2"
+            }`}
           >
             <LogOut className="w-4 h-4 text-red-700 shrink-0" />
-            <span>LOGOUT</span>
+            {!collapsed && <span>LOGOUT</span>}
           </button>
         ) : (
           <Link
             href="/auth"
             onClick={() => setMobileMenuOpen(false)}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight bg-black text-white hover:bg-neutral-800 shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] transition-all text-center justify-center"
+            title="Login / Signup"
+            aria-label="Login / Signup"
+            className={`flex items-center rounded-lg border-2 border-black font-heading font-black text-xs uppercase tracking-tight bg-black text-white hover:bg-neutral-800 shadow-brutal-xs hover:translate-x-[1px] hover:translate-y-[1px] transition-all justify-center ${
+              collapsed ? "w-11 h-11 p-0" : "w-full gap-2.5 px-3 py-2 text-center"
+            }`}
           >
             <LogIn className="w-4 h-4 text-primary shrink-0" />
-            <span>LOGIN / SIGNUP</span>
+            {!collapsed && <span>LOGIN / SIGNUP</span>}
           </Link>
         )}
       </div>
@@ -581,7 +630,7 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
         <div className="w-full px-4 sm:px-6 lg:px-8 py-2 sm:py-2.5">
           <div className="flex items-center justify-between gap-2 md:gap-4 flex-wrap sm:flex-nowrap w-full">
             
-            {/* Left: Mobile Drawer Trigger + Brand Logo & Title */}
+            {/* Left: Sidebar Toggle + Mobile Drawer Trigger + Brand Logo & Title */}
             <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink">
               {/* Mobile Menu Hamburger (Visible on small screens) */}
               {!isAuth && (
@@ -593,6 +642,20 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
                   aria-label="Toggle Navigation Menu"
                 >
                   {mobileMenuOpen ? <X className="w-4 h-4 text-black" /> : <Menu className="w-4 h-4 text-black" />}
+                </button>
+              )}
+
+              {/* Desktop Collapsible Sidebar Toggle (≡) */}
+              {!isAuth && (
+                <button
+                  type="button"
+                  onClick={toggleSidebarCollapsed}
+                  className="hidden md:flex min-h-[38px] min-w-[38px] p-2 rounded-lg border-2 border-black bg-white hover:bg-neutral-100 shadow-brutal-xs items-center justify-center cursor-pointer shrink-0 hover:translate-x-[1px] hover:translate-y-[1px] transition-all"
+                  title={sidebarCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+                  aria-label="Toggle Sidebar"
+                  aria-expanded={!sidebarCollapsed}
+                >
+                  <Menu className="w-4 h-4 text-black" />
                 </button>
               )}
 
@@ -618,7 +681,7 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
               </Link>
             </div>
 
-            {/* Right Status Pill, Identity Badge, Wallet, & Notifications */}
+            {/* Right Identity Badge, Wallet, & Notifications */}
             <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap justify-end shrink-0">
               {/* Locked User Identity Badge */}
               {ledger.isAuthenticated && ledger.session ? (
@@ -647,23 +710,6 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
                   </div>
                 </div>
               ) : null}
-
-              {/* Live Escrow Status Pill */}
-              <div className="hidden md:flex items-center gap-2 bg-white border-2 border-black px-3 py-1.5 rounded-lg shadow-brutal-sm text-xs font-mono font-bold">
-                <span
-                  className={`w-2.5 h-2.5 rounded-full border border-black shrink-0 ${
-                    isFrozen ? "bg-brutal-red animate-pulse" : "bg-brutal-green"
-                  }`}
-                />
-                <div className="flex flex-col text-left leading-none">
-                  <span className="text-[11px] font-black text-black">
-                    {isFrozen ? "ESCROW FROZEN" : ethToInr(vaultBalanceEth)}
-                  </span>
-                  <span className="text-[9px] text-black/60 font-mono">
-                    {isFrozen ? "Circuit Breaker Active" : "Institutional Escrow Vault"}
-                  </span>
-                </div>
-              </div>
 
               {/* Connect Wallet Tactile Button */}
               <ConnectWalletButton />
@@ -880,10 +926,14 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
 
       {/* ── Main Workspace Architecture: Left Sidebar + Content Area ── */}
       <div className="flex-1 flex w-full">
-        {/* Desktop Left-Hand Navigation Sidebar (240px - 260px) */}
+        {/* Desktop Left-Hand Navigation Sidebar (Expanded ~250px vs Collapsed ~68px icon rail) */}
         {!isAuth && (
-          <aside className="w-60 lg:w-64 bg-white border-r-2 border-black hidden md:flex flex-col shrink-0 h-[calc(100vh-57px)] sticky top-[57px] z-30 justify-between select-none shadow-brutal-sm p-3.5 overflow-y-auto">
-            {renderSidebarContent()}
+          <aside
+            className={`bg-white border-r-2 border-black hidden md:flex flex-col shrink-0 h-[calc(100vh-57px)] sticky top-[57px] z-30 justify-between select-none shadow-brutal-sm overflow-y-auto transition-all duration-200 ${
+              sidebarCollapsed ? "w-[68px] p-2 items-center" : "w-[250px] p-3.5"
+            }`}
+          >
+            {renderSidebarContent(sidebarCollapsed)}
           </aside>
         )}
 
@@ -911,7 +961,7 @@ export function GlobalNavbar({ children }: { children?: React.ReactNode }) {
                 <X className="w-4 h-4 text-black" />
               </button>
             </div>
-            {renderSidebarContent()}
+            {renderSidebarContent(false)}
           </aside>
         </div>
       )}

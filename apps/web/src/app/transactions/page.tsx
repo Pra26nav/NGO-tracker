@@ -223,8 +223,8 @@ function TransactionHistoryContent() {
                   LIVE TRANSACTION-HASHING LEDGER
                 </h1>
               </div>
-              <p className="font-body text-xs sm:text-sm text-black/80 max-w-3xl leading-relaxed">
-                FastAPI cryptographic SHA-256 / <code className="font-mono text-xs bg-neutral-100 px-1 rounded">bytes32</code> state ledger persisted in MongoDB Atlas (<code className="font-mono text-xs bg-neutral-100 px-1 rounded">hash_ledger</code>) and formatted for the <code className="font-mono text-xs bg-neutral-100 px-1 rounded">PurposeBoundEscrow.sol</code> milestone contract specification.
+              <p className="font-body text-xs sm:text-sm text-black/80 max-w-xl leading-relaxed">
+                Verified SHA-256 transaction hashes and audit statuses.
               </p>
             </div>
 
@@ -626,7 +626,7 @@ function TransactionHistoryContent() {
               </h2>
             </div>
             <span className="text-[11px] font-mono text-black/60">
-              Click any transaction below to load into the Live Hashing Inspection Window
+              Select a row to inspect its hash.
             </span>
           </div>
 

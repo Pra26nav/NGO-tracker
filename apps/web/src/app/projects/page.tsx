@@ -484,8 +484,11 @@ function ProjectsPageInner() {
   const [selectedFundingTender, setSelectedFundingTender] = useState<OnChainTender | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string>("ALL");
 
-  // ── DIRECTED JOURNEY SCREEN: PROJECTS -> AVAILABLE TENDERS -> TRANCHES -> PAYMENT ─
-  const [directoryScreen, setDirectoryScreen] = useState<"PROJECTS" | "TENDERS" | "TRANCHES" | "PAYMENT">("PROJECTS");
+  // ── DIRECTED JOURNEY SCREEN: PROJECTS -> AVAILABLE TENDERS -> TRANCHES -> MILESTONES -> PROOF UPLOAD -> PAYMENT ─
+  const [directoryScreen, setDirectoryScreen] = useState<
+    "PROJECTS" | "TENDERS" | "TRANCHES" | "MILESTONES" | "PROOF_UPLOAD" | "PAYMENT"
+  >("PROJECTS");
+  const [ngoPaymentTab, setNgoPaymentTab] = useState<"CLAIM" | "LINKS">("CLAIM");
   const [showSettledTenders, setShowSettledTenders] = useState<boolean>(false);
 
   const allProjectTenders = useMemo(() => {
@@ -614,6 +617,12 @@ function ProjectsPageInner() {
     } else if (viewParam === "PROJECTS") {
       setProjectsViewMode("DIRECTORY");
       setDirectoryScreen("PROJECTS");
+    } else if (viewParam === "MILESTONES") {
+      setProjectsViewMode("DIRECTORY");
+      setDirectoryScreen("MILESTONES");
+    } else if (viewParam === "PROOF_UPLOAD") {
+      setProjectsViewMode("DIRECTORY");
+      setDirectoryScreen("PROOF_UPLOAD");
     } else if (viewParam === "TESTBED" || viewParam === "TRANCHES" || tenderParam || trancheParam) {
       setProjectsViewMode("DIRECTORY");
       setDirectoryScreen("TRANCHES");
@@ -629,7 +638,12 @@ function ProjectsPageInner() {
           setSelectedFundingTender(match);
         }
       }
-    } else if (viewParam === "TESTBED" || viewParam === "TRANCHES") {
+    } else if (
+      viewParam === "TESTBED" ||
+      viewParam === "TRANCHES" ||
+      viewParam === "MILESTONES" ||
+      viewParam === "PROOF_UPLOAD"
+    ) {
       const fallback = activeTenders[0] || tenders[0];
       if (fallback) {
         setSelectedFundingTender(fallback);
@@ -647,7 +661,7 @@ function ProjectsPageInner() {
   }, [searchParams, tenders, activeTenders]);
 
   // ── DONOR VIEW STATE: MULTI-RAIL CONTRIBUTION STATION ──────────
-  const [donorTab, setDonorTab] = useState<"UPI" | "WIRE">("UPI");
+  const [donorTab, setDonorTab] = useState<"UPI" | "CRYPTO" | "WIRE">("UPI");
   const [selectedCurrency, setSelectedCurrency] = useState<"INR" | "USD" | "EUR" | "GBP">("INR");
   const [cryptoAmount, setCryptoAmount] = useState<string>("2.5");
   const [fiatAmount, setFiatAmount] = useState<number>(25000);
@@ -1004,7 +1018,7 @@ function ProjectsPageInner() {
   ]);
 
   // Shareable Link Generator State
-  const [selectedRail, setSelectedRail] = useState<"UPI" | "CRYPTO" | "NEFT">("UPI");
+  const [selectedRail, setSelectedRail] = useState<"UPI" | "NEFT">("UPI");
   const [copiedLink, setCopiedLink] = useState(false);
 
   // Vendor Invoice Tranche Claim State
@@ -1472,12 +1486,12 @@ function ProjectsPageInner() {
               {activeRole === "DONOR" ? (
                 <>
                   <HeartHandshake className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span className="truncate">PUBLIC DONOR PORTAL // CONTRIBUTE &amp; VERIFY IMPACT</span>
+                  <span className="truncate">DONOR ESCROW PORTAL</span>
                 </>
               ) : (
                 <>
                   <Building2 className="w-4 h-4 text-primary shrink-0" />
-                  <span className="truncate">NGO OPERATIONS PORTAL // CAMPAIGNS, TENDERS &amp; DISBURSEMENTS</span>
+                  <span className="truncate">NGO OPERATIONS PORTAL</span>
                 </>
               )}
             </div>
@@ -1530,10 +1544,10 @@ function ProjectsPageInner() {
             <h1 className="font-heading font-black text-2xl sm:text-4xl md:text-6xl uppercase tracking-tighter text-black">
               PROJECTS &amp; FUNDING
             </h1>
-            <p className="font-mono text-xs sm:text-sm text-black/70 max-w-3xl">
+            <p className="font-mono text-xs sm:text-sm text-black/70 max-w-xl">
               {activeRole === "DONOR"
-                ? "Contribute directly through crypto, instant UPI, or bank wire. All capital is held in purpose-bound escrow and released only upon verified milestone evidence."
-                : "Manage escrow-linked collection campaigns, generate frictionless multi-rail payment links, and bind vendor tender contracts on Base Sepolia."}
+                ? "Fund vendor-locked tenders with milestone proof protection."
+                : "Manage campaigns, tenders, and verified tranche payouts."}
             </p>
           </div>
         </div>
@@ -1731,7 +1745,37 @@ function ProjectsPageInner() {
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5" />
-                  <span>TRANCHES &amp; PROOFS</span>
+                  <span>TRANCHES &amp; FUNDS</span>
+                </button>
+
+                <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
+
+                <button
+                  type="button"
+                  onClick={() => setDirectoryScreen("MILESTONES")}
+                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
+                    directoryScreen === "MILESTONES"
+                      ? "bg-black text-white shadow-brutal-xs"
+                      : "bg-white text-black hover:bg-sage/40"
+                  }`}
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>MILESTONES</span>
+                </button>
+
+                <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
+
+                <button
+                  type="button"
+                  onClick={() => setDirectoryScreen("PROOF_UPLOAD")}
+                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
+                    directoryScreen === "PROOF_UPLOAD"
+                      ? "bg-black text-white shadow-brutal-xs"
+                      : "bg-white text-black hover:bg-sage/40"
+                  }`}
+                >
+                  <UploadCloud className="w-3.5 h-3.5" />
+                  <span>PROOF UPLOAD</span>
                 </button>
 
                 <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
@@ -1746,7 +1790,7 @@ function ProjectsPageInner() {
                   }`}
                 >
                   <Coins className="w-3.5 h-3.5" />
-                  <span>PAYMENT (ZERO GAS)</span>
+                  <span>{isNgoView ? "NGO CLAIM / PAY" : "PAYMENT"}</span>
                 </button>
               </div>
 
@@ -1804,7 +1848,7 @@ function ProjectsPageInner() {
                         </h2>
                       </div>
                       <p className="font-mono text-xs text-black/70 pt-0.5">
-                        Select a project to inspect its scoped available tenders, milestone tranches, and vendor-locked payment rails.
+                        Pick a project to view its available tenders.
                       </p>
                     </div>
                   </div>
@@ -2199,19 +2243,21 @@ function ProjectsPageInner() {
             )}
 
             {/* ══════════════════════════════════════════════════════════════
-                SCREEN C: TRANCHES, PROOFS & APPEALS (BOUND TO TENDER)
+                SCREENS C1/C2/C3: TRANCHES & FUNDS | MILESTONES | PROOF UPLOAD
                ══════════════════════════════════════════════════════════════ */}
-            {directoryScreen === "TRANCHES" && (
+            {(directoryScreen === "TRANCHES" ||
+              directoryScreen === "MILESTONES" ||
+              directoryScreen === "PROOF_UPLOAD") && (
               !selectedFundingTender ? (
                 <div className="card-brutal p-8 sm:p-12 rounded-2xl border-2 border-black bg-white shadow-brutal-lg flex flex-col items-center text-center gap-4 max-w-2xl mx-auto my-4 font-mono">
                   <div className="w-14 h-14 rounded-2xl border-2 border-black bg-amber-100 flex items-center justify-center shadow-brutal-sm">
                     <Layers className="w-7 h-7 text-amber-900" />
                   </div>
                   <h2 className="font-heading font-black text-xl sm:text-2xl uppercase text-black">
-                    NO TENDER SELECTED FOR TRANCHE INSPECTION
+                    NO TENDER SELECTED
                   </h2>
                   <p className="font-body text-xs sm:text-sm text-black/70 max-w-md">
-                    Pick a tender from Available Tenders to view its milestone schedule, upload proof documents, or review frozen tranche appeals.
+                    Pick a tender from Available Tenders to view tranches, milestones, or upload proofs.
                   </p>
                   <div className="flex flex-wrap items-center justify-center gap-3">
                     <button
@@ -2233,54 +2279,190 @@ function ProjectsPageInner() {
                 </div>
               ) : (
               <div className="card-brutal p-6 sm:p-8 rounded-2xl flex flex-col gap-6 border-2 border-black shadow-brutal-lg bg-white">
-                {/* Header with Back & Continue Buttons */}
-                <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <button
-                      type="button"
-                      onClick={() => setDirectoryScreen("TENDERS")}
-                      className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
-                    >
-                      <ArrowLeft className="w-4 h-4 text-black" />
-                      <span>Back to Tenders</span>
-                    </button>
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="bg-amber-200 text-amber-950 text-[10px] font-mono font-black px-2 py-0.5 rounded border border-amber-800 uppercase">
-                          TENDER #{activeTargetTender.tenderId} MILESTONES
-                        </span>
-                        <h2 className="font-heading font-black text-2xl uppercase tracking-tight text-black">
-                          TRANCHES &amp; COLLECTED FUNDS
-                        </h2>
+                {/* Directed Screen Header */}
+                {directoryScreen === "TRANCHES" && (
+                  <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setDirectoryScreen("TENDERS")}
+                        className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                      >
+                        <ArrowLeft className="w-4 h-4 text-black" />
+                        <span>← BACK TO TENDERS</span>
+                      </button>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="bg-amber-200 text-amber-950 text-[10px] font-mono font-black px-2 py-0.5 rounded border border-amber-800 uppercase">
+                            TENDER #{activeTargetTender.tenderId}
+                          </span>
+                          <h2 className="font-heading font-black text-2xl uppercase tracking-tight text-black">
+                            TRANCHES &amp; COLLECTED FUNDS
+                          </h2>
+                        </div>
+                        <p className="font-mono text-xs text-black/70 pt-0.5">
+                          Track escrow buckets and navigate to milestones or payment.
+                        </p>
                       </div>
-                      <p className="font-mono text-xs text-black/70 pt-0.5">
-                        Linked directly to Tender #{activeTargetTender.tenderId}. Milestone progression strictly controls payouts against proof of work.
-                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setDirectoryScreen("MILESTONES")}
+                        className="btn-brutal bg-amber-200 hover:bg-amber-300 text-black font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-sm cursor-pointer"
+                      >
+                        <Sliders className="w-4 h-4" />
+                        <span>MANAGE TRANCHE MILESTONES →</span>
+                      </button>
+                      <Link
+                        href={`/flow-tracer?tender=${activeTargetTender.tenderId}&tranche=${activeTrancheIndex + 1}`}
+                        className="btn-brutal bg-charcoal hover:bg-black text-primary font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-sm"
+                      >
+                        <Activity className="w-4 h-4" />
+                        <span>TRACE ESCROW FLOW →</span>
+                      </Link>
+                      <button
+                        type="button"
+                        disabled={!isNgoView && activeTargetTender.remainingAmount <= 0.0001}
+                        onClick={() => {
+                          setSelectedFundingTender(activeTargetTender);
+                          setDirectoryScreen("PAYMENT");
+                        }}
+                        className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 shadow-brutal-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <span>{isNgoView ? "NGO CLAIM / LINKS →" : "CONTINUE TO PAYMENT →"}</span>
+                      </button>
                     </div>
                   </div>
+                )}
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Link
-                      href={`/flow-tracer?tender=${activeTargetTender.tenderId}&tranche=${activeTrancheIndex + 1}`}
-                      className="btn-brutal bg-charcoal hover:bg-black text-primary font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-sm"
-                    >
-                      <Activity className="w-4 h-4" />
-                      <span>Trace Escrow Flow</span>
-                    </Link>
-                    <button
-                      type="button"
-                      disabled={activeTargetTender.remainingAmount <= 0.0001}
-                      onClick={() => {
-                        setSelectedFundingTender(activeTargetTender);
-                        setDirectoryScreen("PAYMENT");
-                      }}
-                      className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 shadow-brutal-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      <span>Continue to Payment →</span>
-                      <ArrowRight className="w-4 h-4 text-black" />
-                    </button>
+                {directoryScreen === "MILESTONES" && (
+                  <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setDirectoryScreen("TRANCHES")}
+                        className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                      >
+                        <ArrowLeft className="w-4 h-4 text-black" />
+                        <span>← BACK TO TENDER</span>
+                      </button>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="bg-amber-200 text-amber-950 text-[10px] font-mono font-black px-2 py-0.5 rounded border border-amber-800 uppercase">
+                            TENDER #{activeTargetTender.tenderId} • TRANCHE #{activeTrancheIndex + 1}
+                          </span>
+                          <h2 className="font-heading font-black text-2xl uppercase tracking-tight text-black">
+                            TRANCHE MILESTONES
+                          </h2>
+                        </div>
+                        <p className="font-mono text-xs text-black/70 pt-0.5">
+                          Review milestone caps, field photos, or upload proof for the selected tranche.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setProofUploadTrancheId(activeTrancheIndex + 1);
+                          setProofUploadTab("PROOFS_LOG");
+                          setDirectoryScreen("PROOF_UPLOAD");
+                        }}
+                        className="btn-brutal bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-sm cursor-pointer"
+                      >
+                        <FileCheck2 className="w-4 h-4" />
+                        <span>VIEW FIELD PROOFS</span>
+                      </button>
+                      {isNgoView ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProofUploadTrancheId(activeTrancheIndex + 1);
+                            setProofUploadTab("UPLOAD");
+                            setDirectoryScreen("PROOF_UPLOAD");
+                          }}
+                          className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-sm cursor-pointer"
+                        >
+                          <UploadCloud className="w-4 h-4" />
+                          <span>UPLOAD PROOF &amp; BILL →</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={activeTargetTender.remainingAmount <= 0.0001}
+                          onClick={() => {
+                            setSelectedFundingTender(activeTargetTender);
+                            setDirectoryScreen("PAYMENT");
+                          }}
+                          className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-sm cursor-pointer disabled:opacity-50"
+                        >
+                          <span>CONTINUE TO PAYMENT →</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
+
+                {directoryScreen === "PROOF_UPLOAD" && (
+                  <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
+                    <div className="flex items-center gap-3 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setDirectoryScreen("TRANCHES")}
+                        className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                      >
+                        <ArrowLeft className="w-4 h-4 text-black" />
+                        <span>← BACK TO TRANCHES</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDirectoryScreen("MILESTONES")}
+                        className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-neutral-100 hover:bg-neutral-200 font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-2xs cursor-pointer"
+                      >
+                        <Sliders className="w-3.5 h-3.5 text-black" />
+                        <span>Milestones</span>
+                      </button>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="bg-emerald-200 text-emerald-950 text-[10px] font-mono font-black px-2 py-0.5 rounded border border-emerald-800 uppercase">
+                            TENDER #{activeTargetTender.tenderId} • TRANCHE #{proofUploadTrancheId}
+                          </span>
+                          <h2 className="font-heading font-black text-2xl uppercase tracking-tight text-black">
+                            TRANCHE WORK PROOF &amp; BILL UPLOAD
+                          </h2>
+                        </div>
+                        <p className="font-mono text-xs text-black/70 pt-0.5">
+                          Anchor SHA-256 field evidence and check duplicate bills before release.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        href={`/flow-tracer?tender=${activeTargetTender.tenderId}&tranche=${proofUploadTrancheId}&hash=${encodeURIComponent(proofUploadHash)}`}
+                        className="btn-brutal bg-charcoal hover:bg-black text-primary font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-sm"
+                      >
+                        <Activity className="w-4 h-4" />
+                        <span>TRACE ESCROW FLOW →</span>
+                      </Link>
+                      {isNgoView && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedFundingTender(activeTargetTender);
+                            setDirectoryScreen("PAYMENT");
+                          }}
+                          className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-sm cursor-pointer"
+                        >
+                          <span>GO TO CLAIM RELEASE →</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* ── TRANCHE-SCOPED DONOR ACTION REQUIRED NOTIFICATION BANNER ── */}
                 {(() => {
@@ -2320,7 +2502,10 @@ function ProjectsPageInner() {
 
                       <button
                         type="button"
-                        onClick={() => setActiveTrancheIndex(pendingNotif.trancheId - 1)}
+                        onClick={() => {
+                          setActiveTrancheIndex(pendingNotif.trancheId - 1);
+                          setDirectoryScreen("MILESTONES");
+                        }}
                         className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer shrink-0"
                       >
                         <span>REVIEW TRANCHE #{pendingNotif.trancheId} WORK →</span>
@@ -2510,7 +2695,7 @@ function ProjectsPageInner() {
                   </div>
                 )}
 
-                {/* Selected Tender Hero Card */}
+                {/* Selected Tender Hero Card (TRANCHES view only) */}
                 {(() => {
                   const tenderCapEth = activeTargetTender.allocatedCap || 1.0;
                   const tenderReleasedEth = activeTargetTender.releasedAmount || 0;
@@ -2527,6 +2712,7 @@ function ProjectsPageInner() {
 
                   return (
                     <div className="flex flex-col gap-5">
+                      {directoryScreen === "TRANCHES" && (
                       <div className="border-2 border-black rounded-xl p-5 bg-primary/10 shadow-brutal-sm flex flex-col gap-4 font-mono text-xs">
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-black/20">
                           <div className="flex items-center gap-2">
@@ -2575,9 +2761,11 @@ function ProjectsPageInner() {
                           </div>
                         </div>
                       </div>
+                      )}
 
                       {/* 4 Milestone Progression Carousel */}
                       <div className="flex flex-col gap-3">
+                        {directoryScreen === "MILESTONES" && (
                         <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-black/20">
                           <div className="flex items-center gap-2">
                             <h3 className="font-heading font-black text-lg uppercase tracking-tight text-black">
@@ -2610,6 +2798,7 @@ function ProjectsPageInner() {
                             </button>
                           </div>
                         </div>
+                        )}
 
                         {(() => {
                           const allTranches = [
@@ -3192,7 +3381,8 @@ function ProjectsPageInner() {
 
                           return (
                             <div className="flex flex-col gap-3">
-                              {/* Judge-Friendly Token / Escrow Flow Summary */}
+                              {/* Judge-Friendly Token / Escrow Flow Summary (TRANCHES view only) */}
+                              {directoryScreen === "TRANCHES" && (
                               <div className="p-3.5 sm:p-4 rounded-xl border-2 border-black bg-white shadow-brutal-xs flex flex-col gap-3 font-mono text-xs">
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <span className="font-heading font-black text-[11px] uppercase text-black">
@@ -3336,7 +3526,10 @@ function ProjectsPageInner() {
                                   </div>
                                 )}
                               </div>
+                              )}
 
+                              {directoryScreen === "MILESTONES" && (
+                              <>
                               <div className="relative flex items-center justify-between gap-3 sm:gap-4 w-full">
                                 {/* Left Arrow Button */}
                                 <button
@@ -3394,11 +3587,14 @@ function ProjectsPageInner() {
                                   ))}
                                 </div>
                               </div>
+                              </>
+                              )}
                             </div>
                           );
                         })()}
 
-                        {/* Audit Identity Check */}
+                        {/* Audit Identity Check (TRANCHES view only) */}
+                        {directoryScreen === "TRANCHES" && (
                         <div className="border border-black rounded-xl p-3.5 bg-primary/10 shadow-brutal-xs flex flex-col sm:flex-row items-center justify-between gap-3 font-mono text-xs">
                           <div className="flex items-center gap-2">
                             <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
@@ -3411,12 +3607,13 @@ function ProjectsPageInner() {
                             ₹0.00 Drift Verified
                           </span>
                         </div>
+                        )}
                       </div>
 
                       {/* ══════════════════════════════════════════════════════════════
-                          NGO PORTAL: TRANCHE PROOF & BILL UPLOAD (INTEGRITY GATE & HASH CHECK)
+                          PROOF UPLOAD SCREEN (INTEGRITY GATE & HASH CHECK)
                          ══════════════════════════════════════════════════════════════ */}
-                      {isNgoView && (
+                      {directoryScreen === "PROOF_UPLOAD" && isNgoView && (
                         <div className="border-2 border-black rounded-xl p-5 sm:p-6 bg-white shadow-brutal flex flex-col gap-5 font-mono text-xs">
                         {/* Panel Header with Tab Navigation */}
                         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b-2 border-black">
@@ -3448,7 +3645,7 @@ function ProjectsPageInner() {
                               }`}
                             >
                               <UploadCloud className="w-3.5 h-3.5" />
-                              <span>1. UPLOAD PROOF &amp; BILL</span>
+                              <span>UPLOAD PROOF &amp; BILL</span>
                             </button>
 
                             <button
@@ -3459,7 +3656,7 @@ function ProjectsPageInner() {
                               }`}
                             >
                               <FileCheck2 className="w-3.5 h-3.5" />
-                              <span>2. VERIFIED PROOF LOG ({ledger.trancheProofs.filter((p) => p.tenderId === activeTargetTender.tenderId).length})</span>
+                              <span>VERIFIED PROOF LOG ({ledger.trancheProofs.filter((p) => p.tenderId === activeTargetTender.tenderId).length})</span>
                             </button>
                           </div>
                         </div>
@@ -3850,61 +4047,192 @@ function ProjectsPageInner() {
                       </div>
                     )}
 
-                    {/* DONOR VIEW: CLEAN AUDIT INTEGRITY ASSURANCE CARD */}
-                    {!isNgoView && (
-                      <div className="p-4 rounded-xl border-2 border-black/30 bg-emerald-50/60 shadow-brutal-xs flex flex-wrap items-center justify-between gap-3 font-mono text-xs">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-lg bg-emerald-100 border border-emerald-600 flex items-center justify-center shrink-0">
-                            <ShieldCheck className="w-4 h-4 text-emerald-800" />
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="bg-emerald-800 text-white text-[9px] font-black px-2 py-0.5 rounded uppercase">
-                                INTEGRITY GATE ACTIVE
-                              </span>
-                              <span className="font-heading font-black text-xs text-black uppercase">
-                                IMMUTABLE WORK-PROOF &amp; BILL VERIFICATION
-                              </span>
+                    {/* DONOR VIEW ON PROOF UPLOAD: CLEAN VERIFIED LOG + SECURITY ASSURANCE */}
+                    {directoryScreen === "PROOF_UPLOAD" && !isNgoView && (
+                      <div className="flex flex-col gap-4">
+                        <div className="p-4 rounded-xl border-2 border-black/30 bg-emerald-50/60 shadow-brutal-xs flex flex-wrap items-center justify-between gap-3 font-mono text-xs">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-lg bg-emerald-100 border border-emerald-600 flex items-center justify-center shrink-0">
+                              <ShieldCheck className="w-4 h-4 text-emerald-800" />
                             </div>
-                            <p className="text-black/70 text-[11px] pt-0.5">
-                              All contractor payouts require 100% cryptographic proof verification, SHA-256 duplicate bill checking, and 3/3 verifier consensus before funds leave escrow.
-                            </p>
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="bg-emerald-800 text-white text-[9px] font-black px-2 py-0.5 rounded uppercase">
+                                  INTEGRITY GATE ACTIVE
+                                </span>
+                                <span className="font-heading font-black text-xs text-black uppercase">
+                                  IMMUTABLE WORK-PROOF &amp; BILL VERIFICATION
+                                </span>
+                              </div>
+                              <p className="text-black/70 text-[11px] pt-0.5">
+                                All vendor payouts require SHA-256 proof verification and quorum signoff.
+                              </p>
+                            </div>
                           </div>
+                          <span className="text-[10px] font-bold text-emerald-950 bg-white border border-emerald-600 px-2.5 py-1 rounded-lg">
+                            DONOR SECURITY GUARANTEE
+                          </span>
                         </div>
-                        <span className="text-[10px] font-bold text-emerald-950 bg-white border border-emerald-600 px-2.5 py-1 rounded-lg">
-                          DONOR SECURITY GUARANTEE
-                        </span>
+
+                        <div className="flex flex-col gap-2.5 font-mono text-xs">
+                          <div className="flex items-center justify-between text-xs text-black/70">
+                            <span>Verified proofs anchored for Tender #{activeTargetTender.tenderId}</span>
+                            <span className="font-bold text-black">
+                              {ledger.trancheProofs.filter((p) => p.tenderId === activeTargetTender.tenderId).length} Records Logged
+                            </span>
+                          </div>
+                          {ledger.trancheProofs
+                            .filter((p) => p.tenderId === activeTargetTender.tenderId)
+                            .map((proof) => (
+                              <div
+                                key={proof.id}
+                                className="p-3 rounded-xl border-2 border-black bg-white shadow-brutal-xs flex flex-wrap items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-black text-black block">
+                                    Tranche #{proof.trancheId} · {proof.billReference || proof.fileName}
+                                  </span>
+                                  <span className="text-[10px] text-black/60 truncate block">
+                                    {proof.vendorName} • {proof.sha256Hash}
+                                  </span>
+                                </div>
+                                <span className="px-2 py-0.5 rounded border border-emerald-700 bg-emerald-100 text-emerald-950 font-black text-[10px] uppercase">
+                                  {formatInr(proof.claimedAmountInr)} · VERIFIED
+                                </span>
+                              </div>
+                            ))}
+                        </div>
                       </div>
                     )}
 
-                      {/* Action Footer */}
-                      <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t-2 border-black">
-                        <button
-                          type="button"
-                          onClick={() => setDirectoryScreen("TENDERS")}
-                          className="btn-brutal px-4 py-2.5 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
-                        >
-                          <ArrowLeft className="w-4 h-4 text-black" />
-                          <span>Back to Tenders</span>
-                        </button>
+                      {/* Directed Action Footer */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t-2 border-black">
+                        {directoryScreen === "TRANCHES" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setDirectoryScreen("TENDERS")}
+                              className="btn-brutal px-4 py-2.5 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                            >
+                              <ArrowLeft className="w-4 h-4 text-black" />
+                              <span>← BACK TO TENDERS</span>
+                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setDirectoryScreen("MILESTONES")}
+                                className="btn-brutal px-4 py-2.5 rounded-xl border-2 border-black bg-amber-200 hover:bg-amber-300 text-black font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                              >
+                                <Sliders className="w-4 h-4" />
+                                <span>MANAGE TRANCHE MILESTONES →</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!isNgoView && tenderRemainingInr <= 0}
+                                onClick={() => {
+                                  setSelectedFundingTender(activeTargetTender);
+                                  setSelectedTargetTranche(2);
+                                  setDirectoryScreen("PAYMENT");
+                                }}
+                                className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-xl border-2 border-black uppercase flex items-center gap-2 shadow-brutal cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                              >
+                                <span>
+                                  {isNgoView
+                                    ? "NGO CLAIM / PAYMENT LINKS →"
+                                    : tenderRemainingInr > 0
+                                    ? `CONTINUE TO PAYMENT (₹${formatInr(m2Inr)}) →`
+                                    : "✓ TENDER 100% FULLY FUNDED"}
+                                </span>
+                              </button>
+                            </div>
+                          </>
+                        )}
 
-                        <button
-                          type="button"
-                          disabled={tenderRemainingInr <= 0}
-                          onClick={() => {
-                            setSelectedFundingTender(activeTargetTender);
-                            setSelectedTargetTranche(2);
-                            setDirectoryScreen("PAYMENT");
-                          }}
-                          className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-sm px-6 py-3 rounded-xl uppercase tracking-tight flex items-center justify-center gap-2 shadow-brutal cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          <span>
-                            {tenderRemainingInr > 0
-                              ? `Continue to Payment (Tranche #2: ₹${formatInr(m2Inr)}) →`
-                              : "✓ TENDER 100% FULLY FUNDED"}
-                          </span>
-                          <ArrowRight className="w-4 h-4 text-black" />
-                        </button>
+                        {directoryScreen === "MILESTONES" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setDirectoryScreen("TRANCHES")}
+                              className="btn-brutal px-4 py-2.5 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                            >
+                              <ArrowLeft className="w-4 h-4 text-black" />
+                              <span>← BACK TO TENDER</span>
+                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setProofUploadTrancheId(activeTrancheIndex + 1);
+                                  setProofUploadTab("PROOFS_LOG");
+                                  setDirectoryScreen("PROOF_UPLOAD");
+                                }}
+                                className="btn-brutal px-4 py-2.5 rounded-xl border-2 border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                              >
+                                <span>VIEW FIELD PROOFS</span>
+                              </button>
+                              {isNgoView ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setProofUploadTrancheId(activeTrancheIndex + 1);
+                                    setProofUploadTab("UPLOAD");
+                                    setDirectoryScreen("PROOF_UPLOAD");
+                                  }}
+                                  className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-xl border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal cursor-pointer"
+                                >
+                                  <span>UPLOAD PROOF &amp; BILL →</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={tenderRemainingInr <= 0}
+                                  onClick={() => {
+                                    setSelectedFundingTender(activeTargetTender);
+                                    setSelectedTargetTranche(activeTrancheIndex + 1);
+                                    setDirectoryScreen("PAYMENT");
+                                  }}
+                                  className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-xl border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal cursor-pointer disabled:opacity-50"
+                                >
+                                  <span>CONTINUE TO PAYMENT →</span>
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
+
+                        {directoryScreen === "PROOF_UPLOAD" && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setDirectoryScreen("TRANCHES")}
+                              className="btn-brutal px-4 py-2.5 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
+                            >
+                              <ArrowLeft className="w-4 h-4 text-black" />
+                              <span>← BACK TO TRANCHES</span>
+                            </button>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setDirectoryScreen("MILESTONES")}
+                                className="btn-brutal px-4 py-2.5 rounded-xl border-2 border-black bg-neutral-100 hover:bg-neutral-200 text-black font-heading font-black text-xs uppercase cursor-pointer"
+                              >
+                                ← MILESTONES
+                              </button>
+                              {isNgoView && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedFundingTender(activeTargetTender);
+                                    setDirectoryScreen("PAYMENT");
+                                  }}
+                                  className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-xl border-2 border-black uppercase flex items-center gap-1.5 shadow-brutal cursor-pointer"
+                                >
+                                  <span>GO TO CLAIM RELEASE →</span>
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   );
@@ -3951,7 +4279,7 @@ function ProjectsPageInner() {
                 </div>
               ) : (
               <div className="card-brutal p-6 sm:p-8 rounded-2xl flex flex-col gap-6 border-2 border-black shadow-brutal-lg bg-white">
-                {/* Header with Back to Tenders & Flow Navigation */}
+                {/* Header with Directed Back/Forward Navigation */}
                 <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
                   <div className="flex items-center gap-3 flex-wrap">
                     <button
@@ -3960,52 +4288,102 @@ function ProjectsPageInner() {
                       className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-white hover:bg-sage font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-xs cursor-pointer"
                     >
                       <ArrowLeft className="w-4 h-4 text-black" />
-                      <span>Back to Tenders</span>
+                      <span>← BACK TO TENDERS</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setDirectoryScreen("TRANCHES")}
-                      className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-neutral-100 hover:bg-neutral-200 font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-2xs cursor-pointer"
+                    {isNgoView ? (
+                      <button
+                        type="button"
+                        onClick={() => setDirectoryScreen("PROOF_UPLOAD")}
+                        className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-neutral-100 hover:bg-neutral-200 font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-2xs cursor-pointer"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5 text-black" />
+                        <span>← BACK TO PROOF UPLOAD</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setDirectoryScreen("TRANCHES")}
+                        className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-neutral-100 hover:bg-neutral-200 font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-2xs cursor-pointer"
+                      >
+                        <Layers className="w-3.5 h-3.5 text-black" />
+                        <span>Inspect Tranches</span>
+                      </button>
+                    )}
+                    <Link
+                      href={`/flow-tracer?tender=${selectedFundingTender.tenderId}&tranche=${activeTrancheIndex + 1}`}
+                      className="btn-brutal px-3 py-2 rounded-lg border-2 border-black bg-charcoal hover:bg-black text-primary font-heading font-black text-xs uppercase flex items-center gap-1.5 shadow-brutal-2xs"
                     >
-                      <Layers className="w-3.5 h-3.5 text-black" />
-                      <span>Inspect Tranches</span>
-                    </button>
+                      <Activity className="w-3.5 h-3.5" />
+                      <span>TRACE ESCROW FLOW →</span>
+                    </Link>
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="bg-emerald-200 text-emerald-950 text-[10px] font-mono font-black px-2 py-0.5 rounded border border-emerald-800 uppercase">
-                          ESCROW CHECKOUT · ZERO GAS
+                          {isNgoView ? "NGO CLAIM & LINKS" : "DONOR PAYMENT · ZERO GAS"}
                         </span>
                         <h2 className="font-heading font-black text-2xl uppercase tracking-tight text-black">
-                          CONTRIBUTE TO TENDER #{selectedFundingTender.tenderId}
+                          {isNgoView
+                            ? `CLAIM / LINKS • TENDER #${selectedFundingTender.tenderId}`
+                            : `CONTRIBUTE TO TENDER #${selectedFundingTender.tenderId}`}
                         </h2>
                       </div>
                       <p className="font-mono text-xs text-black/70 pt-0.5">
-                        Direct on-chain escrow contribution pre-bound to Tender #{selectedFundingTender.tenderId}. Instant 80G tax receipt and zero gas fees.
+                        {isNgoView
+                          ? "Submit invoice claims or copy donor collection links."
+                          : "Direct vendor-bound escrow payment with zero gas."}
                       </p>
                     </div>
                   </div>
 
-                  {/* Multi-Rail Switcher Tabs */}
-                  <div className="flex items-center gap-2">
-                    {[
-                      { id: "UPI", label: "⚡ INSTANT UPI / QR", icon: "₹" },
-                      { id: "WIRE", label: "🏦 BANK NEFT / RTGS", icon: "🏛" },
-                    ].map((tab) => (
+                  {/* Role-specific Rail / Mode Tabs */}
+                  {isNgoView ? (
+                    <div className="flex items-center gap-2 flex-wrap">
                       <button
-                        key={tab.id}
                         type="button"
-                        onClick={() => setDonorTab(tab.id as any)}
-                        className={`btn-brutal text-xs font-heading font-black px-3 py-2 rounded-lg flex items-center gap-1.5 uppercase tracking-tight ${
-                          donorTab === tab.id
+                        onClick={() => setNgoPaymentTab("CLAIM")}
+                        className={`btn-brutal text-xs font-heading font-black px-3 py-2 rounded-lg uppercase tracking-tight cursor-pointer ${
+                          ngoPaymentTab === "CLAIM"
                             ? "bg-charcoal text-white"
                             : "bg-white text-black hover:bg-sage"
                         }`}
                       >
-                        <span className="font-mono">{tab.icon}</span>
-                        <span>{tab.label}</span>
+                        📄 CLAIM TRANCHE RELEASE
                       </button>
-                    ))}
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => setNgoPaymentTab("LINKS")}
+                        className={`btn-brutal text-xs font-heading font-black px-3 py-2 rounded-lg uppercase tracking-tight cursor-pointer ${
+                          ngoPaymentTab === "LINKS"
+                            ? "bg-charcoal text-white"
+                            : "bg-white text-black hover:bg-sage"
+                        }`}
+                      >
+                        🔗 SHAREABLE DONOR LINKS
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {[
+                        { id: "UPI", label: "UPI / QR", icon: "₹" },
+                        { id: "CRYPTO", label: "WEB3 CRYPTO", icon: "Ξ" },
+                        { id: "WIRE", label: "BANK NEFT / RTGS", icon: "🏛" },
+                      ].map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setDonorTab(tab.id as "UPI" | "CRYPTO" | "WIRE")}
+                          className={`btn-brutal text-xs font-heading font-black px-3 py-2 rounded-lg flex items-center gap-1.5 uppercase tracking-tight cursor-pointer ${
+                            donorTab === tab.id
+                              ? "bg-charcoal text-white"
+                              : "bg-white text-black hover:bg-sage"
+                          }`}
+                        >
+                          <span className="font-mono">{tab.icon}</span>
+                          <span>{tab.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {/* Pre-bound Tender Target Context Banner with Milestone Earmark & Trust Pill */}
@@ -4047,8 +4425,177 @@ function ProjectsPageInner() {
                   </div>
                 </div>
 
-                {/* If Receipt is present, show Completed Receipt */}
-                {tenderFundReceipt ? (
+                {/* Separated NGO Claim / Shareable Links vs Donor Multi-Rail Checkout */}
+                {isNgoView ? (
+                  <div className="flex flex-col gap-5 font-mono text-xs">
+                    {ngoPaymentTab === "CLAIM" ? (
+                      <form onSubmit={handleSubmitTrancheClaim} className="border-2 border-black rounded-xl p-5 sm:p-6 bg-white flex flex-col gap-4 shadow-brutal-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b-2 border-black">
+                          <div>
+                            <h3 className="font-heading font-black text-lg text-black uppercase">
+                              SUBMIT INVOICE &amp; RELEASE TRANCHE
+                            </h3>
+                            <span className="text-[10px] text-black/60 font-bold uppercase">
+                              Verified against semantic nullifier &amp; proof hash
+                            </span>
+                          </div>
+                          <span className="bg-emerald-200 text-emerald-950 text-[10px] font-black px-2 py-0.5 rounded border border-emerald-800 uppercase">
+                            Milestone Release
+                          </span>
+                        </div>
+
+                        <div className="flex flex-col gap-1">
+                          <label className="text-[10px] uppercase font-bold text-black/70">Select Milestone Tranche:</label>
+                          <select
+                            value={selectedTrancheId}
+                            onChange={(e) => setSelectedTrancheId(Number(e.target.value))}
+                            className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
+                          >
+                            {tranches.map((t) => (
+                              <option key={t.trancheId} value={t.trancheId}>
+                                Tranche #{t.trancheId}: {t.name} ({ethToInr(t.amountEth)} — {t.status})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[10px] uppercase font-bold text-black/70">Verified Vendor Name:</label>
+                            <input
+                              type="text"
+                              value={vendorName}
+                              onChange={(e) => setVendorName(e.target.value)}
+                              className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
+                            />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[10px] uppercase font-bold text-black/70">Vendor Tax ID (GSTIN / TIN):</label>
+                            <input
+                              type="text"
+                              value={vendorTaxId}
+                              onChange={(e) => setVendorTaxId(e.target.value)}
+                              className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[10px] uppercase font-bold text-black/70">Invoice Number:</label>
+                            <input
+                              type="text"
+                              value={invoiceNo}
+                              onChange={(e) => setInvoiceNo(e.target.value)}
+                              className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
+                            />
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <label className="text-[10px] uppercase font-bold text-black/70">Claim Amount (ETH):</label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              value={invoiceAmountEth}
+                              onChange={(e) => setInvoiceAmountEth(parseFloat(e.target.value))}
+                              className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        {claimSuccessMessage && (
+                          <div className="p-3 rounded-lg bg-emerald-100 border-2 border-emerald-600 font-mono text-xs text-emerald-900 font-bold flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                            <span>{claimSuccessMessage}</span>
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/15">
+                          <button
+                            type="button"
+                            onClick={() => setDirectoryScreen("PROOF_UPLOAD")}
+                            className="btn-brutal bg-white hover:bg-neutral-100 text-black font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase cursor-pointer"
+                          >
+                            ← BACK TO PROOF UPLOAD
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={isSubmittingClaim}
+                            className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-3 rounded-xl border-2 border-black uppercase tracking-tight flex items-center justify-center gap-2 shadow-brutal-sm disabled:opacity-50 cursor-pointer"
+                          >
+                            <Coins className="w-4 h-4 text-black" />
+                            <span>{isSubmittingClaim ? "VERIFYING PROOF ON-CHAIN..." : "SUBMIT CLAIM & RELEASE TRANCHE"}</span>
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="border-2 border-black rounded-xl p-5 sm:p-6 bg-white flex flex-col gap-5 shadow-brutal-sm">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b-2 border-black">
+                          <div>
+                            <h3 className="font-heading font-black text-lg text-black uppercase">
+                              GENERATE SHAREABLE DONATION LINKS
+                            </h3>
+                            <span className="text-[10px] text-black/60 font-bold uppercase">
+                              Share multi-rail collection links with donors
+                            </span>
+                          </div>
+                          <span className="bg-emerald-100 text-emerald-950 text-[10px] font-black px-2 py-0.5 rounded border border-emerald-700 uppercase">
+                            Zero Intermediary
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {[
+                            { id: "UPI", label: "INSTANT UPI / QR", icon: "₹" },
+                            { id: "NEFT", label: "BANK NEFT / RTGS", icon: "🏛" },
+                          ].map((rail) => (
+                            <button
+                              key={rail.id}
+                              type="button"
+                              onClick={() => setSelectedRail(rail.id as "UPI" | "NEFT")}
+                              className={`btn-brutal text-xs font-heading font-black px-3.5 py-2.5 rounded-lg flex items-center gap-1.5 uppercase tracking-tight justify-center cursor-pointer ${
+                                selectedRail === rail.id ? "bg-charcoal text-white" : "bg-white text-black hover:bg-sage"
+                              }`}
+                            >
+                              <span className="font-mono font-black">{rail.icon}</span>
+                              <span>{rail.label}</span>
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="border-2 border-black rounded-xl p-4 bg-primary/10 flex flex-col gap-1.5">
+                          <span className="text-black/60 font-bold uppercase text-[10px]">Destination Earmark:</span>
+                          <p className="font-extrabold text-sm text-black break-all">
+                            {selectedRail === "UPI"
+                              ? "ngo.water.escrow@icici"
+                              : "ICICI Bank Ltd — A/C 9012 (FCRA Escrow)"}
+                          </p>
+                          <span className="text-[11px] text-black/70">
+                            {selectedRail === "UPI"
+                              ? "Instant UPI collection link with cryptographic receipt hash."
+                              : "Statutory bank wire settlement with UTR reconciliation."}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            readOnly
+                            value={shareableUrl}
+                            className="px-3 py-2.5 rounded-lg border-2 border-black font-bold text-xs bg-white text-black/80 flex-1 truncate shadow-brutal-sm focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleCopyLink}
+                            className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shrink-0 shadow-brutal-sm cursor-pointer"
+                          >
+                            {copiedLink ? <Check className="w-4 h-4 text-black" /> : <Copy className="w-4 h-4 text-black" />}
+                            <span>{copiedLink ? "COPIED!" : "COPY LINK"}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : tenderFundReceipt ? (
                   <div className="p-6 rounded-2xl border-2 border-emerald-600 bg-emerald-50 flex flex-col gap-4 font-mono text-xs shadow-brutal">
                     <div className="flex items-center justify-between pb-3 border-emerald-600/30 border-b">
                       <div className="flex items-center gap-2.5">
@@ -4379,7 +4926,69 @@ function ProjectsPageInner() {
                       </div>
                     )}
 
-                    {/* TAB 2: BANK WIRE / NEFT */}
+                    {/* TAB 2: WEB3 CRYPTO */}
+                    {donorTab === "CRYPTO" && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start font-mono text-xs">
+                        <div className="border-2 border-black rounded-xl p-5 bg-white flex flex-col gap-4 shadow-brutal-sm">
+                          <div className="flex items-center justify-between border-b border-black/15 pb-2">
+                            <span className="font-heading font-black text-sm uppercase text-black">
+                              ON-CHAIN ESCROW DEPOSIT (ETH)
+                            </span>
+                            <span className="bg-amber-100 text-amber-950 border border-amber-700 px-2 py-0.5 rounded text-[10px] font-black uppercase">
+                              Base Sepolia
+                            </span>
+                          </div>
+
+                          <div className="flex flex-col gap-1.5">
+                            <label className="text-[11px] uppercase font-bold text-black/70">
+                              Contribution Amount (ETH):
+                            </label>
+                            <input
+                              type="number"
+                              min="0.01"
+                              step="0.05"
+                              value={tenderFundAmountEth}
+                              onChange={(e) => {
+                                setTenderFundAmountEth(e.target.value);
+                                const parsed = parseFloat(e.target.value);
+                                if (!isNaN(parsed) && parsed > 0) {
+                                  setTenderFundAmountInr(Math.round(parsed * 269280));
+                                }
+                              }}
+                              className="px-3.5 py-2.5 rounded-lg border-2 border-black font-bold text-sm bg-white text-black shadow-brutal-sm focus:outline-none"
+                            />
+                            <span className="text-[11px] text-emerald-900 font-bold">
+                              ≈ {formatInr(Math.round((parseFloat(tenderFundAmountEth) || 0) * 269280))} INR
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleExecuteTenderFund("CRYPTO")}
+                            disabled={isSubmittingTenderFund || isProjectFullyFunded}
+                            className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-sm py-3.5 rounded-xl uppercase tracking-tight flex items-center justify-center gap-2 shadow-brutal cursor-pointer disabled:opacity-50"
+                          >
+                            <Coins className="w-4 h-4 text-black" />
+                            <span>
+                              {isSubmittingTenderFund ? "ANCHORING ON-CHAIN..." : `LOCK ${tenderFundAmountEth || "0"} ETH IN ESCROW →`}
+                            </span>
+                          </button>
+                        </div>
+
+                        <div className="border-2 border-black rounded-xl p-5 bg-amber-50 flex flex-col gap-3 shadow-brutal-sm">
+                          <h4 className="font-heading font-black text-sm uppercase text-black">
+                            Contract Verification Details
+                          </h4>
+                          <div className="space-y-1.5 text-xs">
+                            <div><strong>Escrow:</strong> {contractAddress}</div>
+                            <div><strong>Target Tender:</strong> #{selectedFundingTender.tenderId}</div>
+                            <div><strong>Remaining Cap:</strong> {ethToInr(selectedFundingTender.remainingAmount)}</div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* TAB 3: BANK WIRE / NEFT */}
                     {donorTab === "WIRE" && (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start font-mono text-xs">
                         <div className="flex flex-col gap-4">
@@ -4447,219 +5056,6 @@ function ProjectsPageInner() {
               </div>
               )
             )}
-
-        {/* ── NGO PORTAL: OPERATIONS DECK (PAYMENT LINKS & INVOICE CLAIMS) ──── */}
-        {activeRole === "NGO" && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            
-            {/* Left Column: Multi-Rail Donation Links & QR Generator */}
-            <div className="card-brutal p-6 sm:p-7 rounded-2xl flex flex-col gap-5 border-2 border-black shadow-brutal-lg">
-              <div className="flex items-center justify-between pb-3 border-b-2 border-black">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-primary border-2 border-black flex items-center justify-center">
-                    <QrCode className="w-4 h-4 text-black" />
-                  </div>
-                  <div>
-                    <h3 className="font-heading font-black text-lg text-black uppercase">
-                      GENERATE SHAREABLE DONATION LINKS
-                    </h3>
-                    <span className="font-mono text-[10px] text-black/60 font-bold uppercase">
-                      Broadcast multi-rail collection channels to donors
-                    </span>
-                  </div>
-                </div>
-                <span className="bg-sage text-black font-mono text-[10px] font-black px-2 py-0.5 rounded border border-black uppercase">
-                  Zero Intermediary
-                </span>
-              </div>
-
-              {/* Select Rail Tabs */}
-              <div className="flex items-center gap-2">
-                {[
-                  { id: "UPI", label: "INSTANT UPI / QR", icon: "₹" },
-                  { id: "CRYPTO", label: "WEB3 CRYPTO", icon: "Ξ" },
-                  { id: "NEFT", label: "BANK NEFT / RTGS", icon: "🏛" },
-                ].map((rail) => (
-                  <button
-                    key={rail.id}
-                    onClick={() => setSelectedRail(rail.id as any)}
-                    className={`btn-brutal text-xs font-heading font-black px-3.5 py-2 rounded-lg flex items-center gap-1.5 uppercase tracking-tight flex-1 justify-center ${
-                      selectedRail === rail.id
-                        ? "bg-charcoal text-white"
-                        : "bg-white text-black hover:bg-sage"
-                    }`}
-                  >
-                    <span className="font-mono font-black">{rail.icon}</span>
-                    <span>{rail.label}</span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Link & QR Preview Box */}
-              <div className="border-2 border-black rounded-xl p-5 bg-primary/10 flex flex-col sm:flex-row items-center gap-5 shadow-brutal-sm">
-                <div className="w-32 h-32 bg-white border-2 border-black rounded-xl p-2.5 flex items-center justify-center shrink-0 shadow-brutal-sm">
-                  <svg viewBox="0 0 100 100" className="w-full h-full">
-                    <rect width="100" height="100" fill="#ffffff" />
-                    <rect x="10" y="10" width="25" height="25" fill="#000000" />
-                    <rect x="15" y="15" width="15" height="15" fill="#ffffff" />
-                    <rect x="18" y="18" width="9" height="9" fill="#000000" />
-                    <rect x="65" y="10" width="25" height="25" fill="#000000" />
-                    <rect x="70" y="15" width="15" height="15" fill="#ffffff" />
-                    <rect x="73" y="18" width="9" height="9" fill="#000000" />
-                    <rect x="10" y="65" width="25" height="25" fill="#000000" />
-                    <rect x="15" y="70" width="15" height="15" fill="#ffffff" />
-                    <rect x="18" y="73" width="9" height="9" fill="#000000" />
-                    <rect x="45" y="15" width="10" height="10" fill="#000000" />
-                    <rect x="45" y="45" width="10" height="10" fill="#000000" />
-                    <rect x="65" y="45" width="10" height="10" fill="#000000" />
-                    <rect x="45" y="65" width="10" height="10" fill="#000000" />
-                    <rect x="65" y="65" width="25" height="25" fill="#000000" />
-                  </svg>
-                </div>
-
-                <div className="flex flex-col gap-2 w-full font-mono text-xs">
-                  <div>
-                    <span className="text-black/60 font-bold uppercase text-[10px]">Destination Earmark:</span>
-                    <p className="font-extrabold text-sm text-black">
-                      {selectedRail === "UPI" && "ngo.water.escrow@icici"}
-                      {selectedRail === "CRYPTO" && contractAddress}
-                      {selectedRail === "NEFT" && "ICICI Bank Ltd — A/C 9012 (FCRA Escrow)"}
-                    </p>
-                  </div>
-                  <div className="text-[11px] text-black/70">
-                    {selectedRail === "UPI" && "Generates instant cryptographic receipt hash and Guest Reference ID on payment."}
-                    {selectedRail === "CRYPTO" && "Direct deposit on Base Sepolia EVM earmarked for Water Infrastructure."}
-                    {selectedRail === "NEFT" && "Statutory bank wire settlement with UTR reconciliation."}
-                  </div>
-                </div>
-              </div>
-
-              {/* Shareable Link Input with Copy Button */}
-              <div className="flex flex-col gap-1.5 font-mono text-xs">
-                <label className="text-[10px] uppercase font-bold text-black/70">
-                  Shareable Donor Contribution Link:
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readOnly
-                    value={shareableUrl}
-                    className="px-3 py-2.5 rounded-lg border-2 border-black font-bold text-xs bg-white text-black/80 flex-1 truncate shadow-brutal-sm focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleCopyLink}
-                    className="btn-brutal bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-1.5 shrink-0 shadow-brutal-sm cursor-pointer"
-                  >
-                    {copiedLink ? <Check className="w-4 h-4 text-black" /> : <Copy className="w-4 h-4 text-black" />}
-                    <span>{copiedLink ? "COPIED!" : "COPY LINK"}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Column: Submit Vendor Invoice for Milestone Release */}
-            <div className="card-brutal p-6 sm:p-7 rounded-2xl flex flex-col gap-5 border-2 border-black shadow-brutal-lg">
-              <div className="flex items-center justify-between pb-3 border-b-2 border-black">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-lg bg-sage border-2 border-black flex items-center justify-center">
-                    <FileCheck2 className="w-4 h-4 text-black" />
-                  </div>
-                  <div>
-                    <h3 className="font-heading font-black text-lg text-black uppercase">
-                      SUBMIT INVOICE &amp; RELEASE TRANCHE
-                    </h3>
-                    <span className="font-mono text-[10px] text-black/60 font-bold uppercase">
-                      Cryptographic proof against deterministic semantic nullifier
-                    </span>
-                  </div>
-                </div>
-                <span className="bg-primary text-black font-mono text-[10px] font-black px-2 py-0.5 rounded border border-black uppercase">
-                  Milestone Proof
-                </span>
-              </div>
-
-              <form onSubmit={handleSubmitTrancheClaim} className="flex flex-col gap-3.5">
-                <div className="flex flex-col gap-1 font-mono text-xs">
-                  <label className="text-[10px] uppercase font-bold text-black/70">
-                    Select Milestone Tranche:
-                  </label>
-                  <select
-                    value={selectedTrancheId}
-                    onChange={(e) => setSelectedTrancheId(Number(e.target.value))}
-                    className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
-                  >
-                    {tranches.map((t) => (
-                      <option key={t.trancheId} value={t.trancheId}>
-                        Tranche #{t.trancheId}: {t.name} ({ethToInr(t.amountEth)} — {t.status})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] uppercase font-bold text-black/70">Verified Vendor Name:</label>
-                    <input
-                      type="text"
-                      value={vendorName}
-                      onChange={(e) => setVendorName(e.target.value)}
-                      className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] uppercase font-bold text-black/70">Vendor Tax ID (GSTIN / TIN):</label>
-                    <input
-                      type="text"
-                      value={vendorTaxId}
-                      onChange={(e) => setVendorTaxId(e.target.value)}
-                      className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] uppercase font-bold text-black/70">Invoice Number:</label>
-                    <input
-                      type="text"
-                      value={invoiceNo}
-                      onChange={(e) => setInvoiceNo(e.target.value)}
-                      className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1">
-                    <label className="text-[10px] uppercase font-bold text-black/70">Claim Amount (ETH):</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={invoiceAmountEth}
-                      onChange={(e) => setInvoiceAmountEth(parseFloat(e.target.value))}
-                      className="px-3 py-2 rounded-lg border-2 border-black font-bold text-xs bg-white shadow-brutal-sm focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                {claimSuccessMessage && (
-                  <div className="p-3 rounded-lg bg-emerald-100 border-2 border-emerald-600 font-mono text-xs text-emerald-900 font-bold flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                    <span>{claimSuccessMessage}</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isSubmittingClaim}
-                  className="btn-brutal bg-charcoal hover:bg-black text-white font-heading font-black text-xs py-3 rounded-xl uppercase tracking-tight flex items-center justify-center gap-2 shadow-brutal-sm disabled:opacity-50 mt-1 cursor-pointer"
-                >
-                  <Coins className="w-4 h-4 text-primary" />
-                  <span>{isSubmittingClaim ? "VERIFYING PROOF ON-CHAIN..." : "SUBMIT CLAIM & RELEASE TRANCHE"}</span>
-                </button>
-              </form>
-            </div>
-
-          </div>
-        )}
 
         </>
         ) : projectsViewMode === "TESTBED" ? (

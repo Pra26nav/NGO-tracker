@@ -64,7 +64,7 @@ export default function DashboardPage() {
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div className="inline-flex items-center gap-2 bg-charcoal text-white border-2 border-black px-3 py-1.5 rounded-lg shadow-brutal-sm font-mono text-[10px] sm:text-xs font-bold uppercase max-w-full">
               <LayoutDashboard className="w-4 h-4 text-primary shrink-0" />
-              <span className="truncate">FUNDED PROJECTS DASHBOARD // ACTIVE ESCROW ALLOCATIONS</span>
+              <span className="truncate">FUNDED DASHBOARD</span>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
@@ -90,7 +90,7 @@ export default function DashboardPage() {
                 FUNDED DASHBOARD
               </h1>
               <p className="font-mono text-xs sm:text-sm text-black/70 max-w-xl pt-1">
-                A verified ledger of all capital contributions committed by your account into purpose-bound smart contract escrow.
+                Track committed tranches, payouts, and blocked holds.
               </p>
             </div>
 
@@ -138,8 +138,8 @@ export default function DashboardPage() {
               </h2>
               <p className="text-[11px] text-black/70 leading-relaxed">
                 {isNgoView
-                  ? "Upload vendor bills, verify milestone hashes, or submit REPORT appeals for frozen tranches."
-                  : "Allocate capital to tenders, review NGO proof hashes, and unfreeze or keep blocked tranches."}
+                  ? "Upload bills, verify hashes, or file appeals."
+                  : "Fund tenders, inspect proofs, or resolve appeals."}
               </p>
             </div>
             <div className="flex items-center gap-2 pt-2 border-t border-black/15">
@@ -181,7 +181,7 @@ export default function DashboardPage() {
                 Trace Escrow &amp; Frozen Funds
               </h2>
               <p className="text-[11px] text-black/70 leading-relaxed">
-                Inspect token movement from Donor → Escrow Vault → NGO/Vendor, including blocked amounts and hashes.
+                Track Donor → Escrow → Vendor token flow.
               </p>
             </div>
             <div className="flex items-center gap-2 pt-2 border-t border-black/15">
@@ -221,7 +221,7 @@ export default function DashboardPage() {
                 Saved Projects &amp; Alerts
               </h2>
               <p className="text-[11px] text-black/70 leading-relaxed">
-                Jump back into watchlisted tenders or audit every anchored SHA-256 proof hash and donor freeze alert.
+                Review saved tenders and anchored proof hashes.
               </p>
             </div>
             <div className="flex items-center gap-2 pt-2 border-t border-black/15">

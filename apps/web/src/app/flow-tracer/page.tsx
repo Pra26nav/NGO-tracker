@@ -835,8 +835,8 @@ function FlowTracerInner() {
               <span className={`w-2.5 h-2.5 rounded-full border border-black shrink-0 ${ledger.activeRole === "DONOR" ? "bg-emerald-500" : "bg-primary animate-pulse"}`} />
               <span className="font-heading font-black text-[10px] sm:text-xs uppercase tracking-tight truncate">
                 {ledger.activeRole === "DONOR"
-                  ? "PUBLIC DONOR AUDIT // LIVE ESCROW EXPLORER & 5-STAGE FOLLOW-THE-MONEY DAG"
-                  : "NGO OPERATIONS // ESCROW SETTLEMENT RECONCILIATION & FORENSIC AUDITING"}
+                  ? "DONOR ESCROW TRACKER"
+                  : "NGO ESCROW AUDIT"}
               </span>
             </div>
 
@@ -892,7 +892,7 @@ function FlowTracerInner() {
               LIVE FUND FLOW
             </h1>
             <p className="font-mono text-xs sm:text-sm text-black/70 max-w-xl">
-              Real-time Escrow Ledger Explorer & 5-Stage Verification DAG. Trace multi-rail inflows, milestone caps, and instant visual alerts for any caught misuse.
+              Track escrow inflows, freezes, and payouts.
             </p>
           </div>
         </div>
@@ -1003,7 +1003,7 @@ function FlowTracerInner() {
                 </span>
                 <div>
                   <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-black/70">
-                    Live Contributor Stream Detected
+                    ACTIVE CONTRIBUTION
                   </div>
                   <h2 className="font-heading font-black text-xl sm:text-2xl uppercase tracking-tight text-black">
                     TRACING CONTRIBUTION: {formatInr(userDonationTx.amountInr || 1000000)}
