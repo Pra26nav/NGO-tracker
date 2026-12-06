@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import Link from "next/link";
 import { useLedger } from "@/context/ledger-context";
 import { useEscrowContract } from "@/lib/contracts/useEscrowContract";
 import { TENDER_VENDOR_ENTITIES } from "@/lib/contracts/escrowAbi";
-import { formatInr, ethToInr, inrToEth } from "@/lib/currency";
+import { formatInr, inrToEth } from "@/lib/currency";
 import { verifierFetch } from "@/lib/api-sync";
 import { ForensicDocumentAuditor } from "@/components/ForensicDocumentAuditor";
 import {
@@ -13,27 +14,22 @@ import {
   type ForensicVerdictStatus,
 } from "@/components/ForensicVerdictCard";
 import {
+  SEMANTIC_BADGE_CLASSES,
+  SEMANTIC_BUTTON_CLASSES,
+} from "@/lib/semantic-colors";
+import {
   ScanLine,
   FileText,
-  Upload,
   CheckCircle2,
   AlertTriangle,
-  Lock,
   Unlock,
-  ShieldCheck,
   ShieldAlert,
-  Coins,
-  Send,
   ExternalLink,
-  RefreshCw,
-  BellRing,
   Building2,
-  Eye,
   Check,
   Copy,
-  AlertCircle,
-  Hash,
-  Sliders,
+  Flag,
+  Activity,
 } from "lucide-react";
 
 function CompactHashCopyPill({ hash, label }: { hash: string; label?: string }) {
@@ -88,10 +84,20 @@ export function OcrWorkVerificationPanel() {
   const [customFileName, setCustomFileName] = useState<string>("");
   const [customDemandInr, setCustomDemandInr] = useState<number>(1500000);
 
-  // Active Pipeline Execution State
+  // Active Single-Slot Backend Pipeline Execution State
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [activeStage, setActiveStage] = useState<number>(0); // 0 = idle, 1 = ingest, 2 = OCR, 3 = ELA/pHash, 4 = Variance & Smart Contract
+  const [activePipelineStep, setActivePipelineStep] = useState<{
+    step_index: number;
+    stage_label: string;
+    active_check: string;
+    status: "RUNNING" | "PASSED" | "FAILED";
+    totalSteps: number;
+  } | null>(null);
   const [showDetailedForensic, setShowDetailedForensic] = useState<boolean>(false);
+  const [isAppealOpen, setIsAppealOpen] = useState<boolean>(false);
+  const [appealReason, setAppealReason] = useState<string>("");
+  const [appealSubmitting, setAppealSubmitting] = useState<boolean>(false);
+  const [appealNotice, setAppealNotice] = useState<string | null>(null);
 
   // Verification Results
   const [verificationResult, setVerificationResult] = useState<{
@@ -154,22 +160,24 @@ export function OcrWorkVerificationPanel() {
     }
   };
 
-  // Execute Automated OCR & Work-Verification Pipeline
+  // Execute Backend OCR & Work-Verification Pipeline (Single-Slot Step Replacement)
   const handleExecuteVerification = async () => {
     setIsProcessing(true);
     setVerificationResult(null);
     setShowDetailedForensic(false);
+    setIsAppealOpen(false);
+    setAppealNotice(null);
 
     // Determine demanded amount based on scenario
     let demandInr = 120000; // CLEAN
     let isForged = false;
     let invoiceNo = "INV-2026-9001";
-    let ocrVendor = vendorInfo.name;
-    let ocrTaxId = "GSTIN-27WATER9988Z";
-    let ocrDesc = "3x Submersible Borewell Pumps & 200mm Heavy-Gauge PVC Casing";
+    const ocrVendor = vendorInfo.name;
+    const ocrTaxId = "GSTIN-27WATER9988Z";
+    const ocrDesc = "3x Submersible Borewell Pumps & 200mm Heavy-Gauge PVC Casing";
 
     if (scenarioMode === "OVER_BUDGET") {
-      demandInr = 1500000; // Demanding ₹15L against ₹10L cap
+      demandInr = 1500000;
       invoiceNo = "INV-2026-OVERBUDGET-99";
     } else if (scenarioMode === "TAMPERED") {
       demandInr = 420000;
@@ -179,34 +187,22 @@ export function OcrWorkVerificationPanel() {
       demandInr = customDemandInr || 120000;
     }
 
-    // Step 1: Ingestion & SHA-256 computation animation
-    setActiveStage(1);
-    await new Promise((r) => setTimeout(r, 600));
+    const totalSteps = 4;
+    setActivePipelineStep({
+      step_index: 1,
+      stage_label: "Document Integrity Check",
+      active_check: `Verifying file fingerprint for invoice ${invoiceNo} via backend...`,
+      status: "RUNNING",
+      totalSteps,
+    });
 
-    const sha256Hex = "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-
-    // Step 2: Tesseract OCR Extraction animation
-    setActiveStage(2);
-    await new Promise((r) => setTimeout(r, 650));
-
-    // Step 3: pHash & ELA Anomaly Analysis
-    setActiveStage(3);
-    await new Promise((r) => setTimeout(r, 600));
-
+    const sha256Hex =
+      "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
     const elaScoreDefault = isForged ? 84.6 : 4.2;
-    const pHash = isForged ? "f8c39a11b4e27005" : "f8c39a11b4e27001";
+    const pHashDefault = isForged ? "f8c39a11b4e27005" : "f8c39a11b4e27001";
 
-    // Step 4: Tranche Cap & Variance Comparison
-    setActiveStage(4);
-    await new Promise((r) => setTimeout(r, 650));
-
-    const varianceInr = demandInr - trancheCapInr;
-    const variancePct = Number(((varianceInr / trancheCapInr) * 100).toFixed(1));
-
-    // Call backend API (supporting uploaded image bytes or structured JSON)
-    let proofData: any = null;
-    try {
-      let res;
+    // Execute authoritative verification pipeline on backend verifier-api
+    const buildBody = (): BodyInit => {
       if (scenarioMode === "CUSTOM" && customFile) {
         const fd = new FormData();
         fd.append("tenderId", String(targetTender.tenderId));
@@ -218,23 +214,31 @@ export function OcrWorkVerificationPanel() {
         fd.append("category", "Water Infrastructure");
         fd.append("isForged", String(isForged));
         fd.append("file", customFile);
-        res = await verifierFetch<any>("/api/verify-tranche-proof", {
+        return fd;
+      }
+      return JSON.stringify({
+        tenderId: targetTender.tenderId,
+        trancheIndex: selectedTrancheIdx,
+        vendorName: ocrVendor,
+        invoiceNo,
+        invoicedAmountInr: demandInr,
+        trancheCapInr,
+        category: "Water Infrastructure",
+        isForged,
+      });
+    };
+
+    let proofData: any = null;
+    try {
+      let res = await verifierFetch<any>("/api/verify-tranche-proof", {
+        method: "POST",
+        body: buildBody(),
+      });
+      // When evaluating as Donor or unauthenticated demo user, invoke simulation endpoint seamlessly
+      if (!res.ok && (res.status === 401 || res.status === 403)) {
+        res = await verifierFetch<any>("/api/verify-tranche-proof/simulate", {
           method: "POST",
-          body: fd,
-        });
-      } else {
-        res = await verifierFetch<any>("/api/verify-tranche-proof", {
-          method: "POST",
-          body: JSON.stringify({
-            tenderId: targetTender.tenderId,
-            trancheIndex: selectedTrancheIdx,
-            vendorName: ocrVendor,
-            invoiceNo,
-            invoicedAmountInr: demandInr,
-            trancheCapInr,
-            category: "Water Infrastructure",
-            isForged,
-          }),
+          body: buildBody(),
         });
       }
       if (res.data) {
@@ -244,11 +248,83 @@ export function OcrWorkVerificationPanel() {
       console.warn("Backend verifier proof API fallback:", err);
     }
 
+    const varianceInr =
+      typeof proofData?.varianceInr === "number" ? proofData.varianceInr : demandInr - trancheCapInr;
+    const variancePct =
+      typeof proofData?.variancePct === "number"
+        ? proofData.variancePct
+        : Number((((demandInr - trancheCapInr) / trancheCapInr) * 100).toFixed(1));
+
     const resolvedElaScore =
       typeof proofData?.elaScore === "number" ? proofData.elaScore : elaScoreDefault;
     const backendTampered = Boolean(proofData?.isTampered) || isForged || resolvedElaScore > 15.0;
     const backendDuplicate = Boolean(proofData?.duplicate);
-    const isOverBudget = demandInr > trancheCapInr || proofData?.verdict === "OVER_BUDGET_CIRCUIT_BREAKER";
+    const isOverBudget =
+      demandInr > trancheCapInr || proofData?.verdict === "OVER_BUDGET_CIRCUIT_BREAKER";
+    const pHash = proofData?.perceptualHash || pHashDefault;
+
+    const backendSteps: Array<{
+      step_index: number;
+      stage_label: string;
+      active_check: string;
+      status?: "PASSED" | "FAILED";
+    }> =
+      Array.isArray(proofData?.pipelineSteps) && proofData.pipelineSteps.length > 0
+        ? proofData.pipelineSteps
+        : [
+            {
+              step_index: 1,
+              stage_label: "Document Integrity Check",
+              active_check: `Verified digital fingerprint for invoice ${invoiceNo}.`,
+              status: "PASSED",
+            },
+            {
+              step_index: 2,
+              stage_label: "Invoice Scan (OCR)",
+              active_check: `Extracted ${ocrVendor} bill totaling ${formatInr(demandInr)}.`,
+              status: "PASSED",
+            },
+            {
+              step_index: 3,
+              stage_label: "Tamper & Duplicate Audit",
+              active_check: backendTampered
+                ? `Possible digital editing flagged on invoice ${invoiceNo}.`
+                : `Confirmed invoice ${invoiceNo} is unique with consistent image quality.`,
+              status: backendTampered ? "FAILED" : "PASSED",
+            },
+            ...(backendTampered
+              ? []
+              : [
+                  {
+                    step_index: 4,
+                    stage_label: "Milestone Cap Check",
+                    active_check: isOverBudget
+                      ? `Claimed ${formatInr(demandInr)} exceeds ${formatInr(trancheCapInr)} limit. Funds frozen.`
+                      : `Confirmed ${formatInr(demandInr)} claim is within the ${formatInr(trancheCapInr)} limit.`,
+                    status: (isOverBudget ? "FAILED" : "PASSED") as "PASSED" | "FAILED",
+                  },
+                ]),
+          ];
+
+    // Replace the single active check slot step-by-step as backend stages progress
+    for (const step of backendSteps) {
+      setActivePipelineStep({
+        step_index: step.step_index,
+        stage_label: step.stage_label,
+        active_check: step.active_check,
+        status: "RUNNING",
+        totalSteps: backendSteps.length,
+      });
+      await new Promise((r) => setTimeout(r, 480));
+      setActivePipelineStep({
+        step_index: step.step_index,
+        stage_label: step.stage_label,
+        active_check: step.active_check,
+        status: step.status || "PASSED",
+        totalSteps: backendSteps.length,
+      });
+      await new Promise((r) => setTimeout(r, 240));
+    }
 
     const workProofHash =
       proofData?.workProofHash ||
@@ -265,7 +341,14 @@ export function OcrWorkVerificationPanel() {
       amountInr: demandInr,
       capInr: trancheCapInr,
     });
-    const authoritativeBadge = proofData?.forensicBadge || resolvedVerdict.badgeText;
+    const isFrozenResult =
+      proofData?.finalStatus === "AUTO_FROZEN" ||
+      isOverBudget ||
+      backendTampered ||
+      backendDuplicate;
+    const authoritativeBadge = isFrozenResult
+      ? "AUTO-FROZEN"
+      : proofData?.forensicBadge || "VERIFIED";
     const authoritativeSummary = proofData?.forensicSummary || resolvedVerdict.defaultSummary;
 
     // Execute Smart Contract Circuit Breaker or Release
@@ -276,7 +359,7 @@ export function OcrWorkVerificationPanel() {
 
       setVerificationResult({
         status: "AUTO_FROZEN_OVER_BUDGET",
-        forensicStatus: resolvedVerdict.status,
+        forensicStatus: "TAMPERED",
         forensicBadge: authoritativeBadge,
         forensicSummary: authoritativeSummary,
         tenderId: targetTender.tenderId,
@@ -306,7 +389,7 @@ export function OcrWorkVerificationPanel() {
 
       setVerificationResult({
         status: "AUTO_FROZEN_TAMPERED",
-        forensicStatus: resolvedVerdict.status,
+        forensicStatus: "TAMPERED",
         forensicBadge: authoritativeBadge,
         forensicSummary: authoritativeSummary,
         tenderId: targetTender.tenderId,
@@ -343,7 +426,7 @@ export function OcrWorkVerificationPanel() {
 
       setVerificationResult({
         status: "APPROVED",
-        forensicStatus: resolvedVerdict.status,
+        forensicStatus: "VERIFIED",
         forensicBadge: authoritativeBadge,
         forensicSummary: authoritativeSummary,
         tenderId: targetTender.tenderId,
@@ -369,7 +452,7 @@ export function OcrWorkVerificationPanel() {
     }
 
     setIsProcessing(false);
-    setActiveStage(0);
+    setActivePipelineStep(null);
   };
 
   const handleUnfreezeVault = async () => {
@@ -458,274 +541,212 @@ export function OcrWorkVerificationPanel() {
         </div>
       </div>
 
-      {/* ── STEP 1: SELECT ACTIVE TENDER & TRANCHE ────────────────── */}
-      <div className="flex flex-col gap-2">
-        <span className="text-[11px] uppercase font-bold text-black/70 flex items-center gap-1.5">
-          <Hash className="w-3.5 h-3.5 text-black" />
-          <span>Step 1: Select Active Tender &amp; Milestone Tranche Cap:</span>
-        </span>
+      {/* Compact Scope & Bill Selection Controls (Single Focused Bar — No Multi-Box Step Grid) */}
+      <div className="p-4 rounded-xl border-2 border-black bg-[#faf8f4] flex flex-col gap-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Building2 className="w-4 h-4 text-black shrink-0" />
+            <select
+              value={targetTender.tenderId}
+              onChange={(e) => {
+                setSelectedTenderId(Number(e.target.value));
+                setVerificationResult(null);
+              }}
+              className="px-3 py-1.5 rounded-lg border-2 border-black bg-white font-heading font-black text-xs uppercase cursor-pointer"
+            >
+              {tenders.map((t) => {
+                const capInr = Math.round((t.allocatedCap || 15) * 269280 * 0.25);
+                return (
+                  <option key={t.tenderId} value={t.tenderId}>
+                    Tender #{t.tenderId}: {t.title.slice(0, 38)} (Cap {formatInr(capInr)})
+                  </option>
+                );
+              })}
+            </select>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          {tenders.map((t) => {
-            const isSelected = selectedTenderId === t.tenderId;
-            const vInfo = TENDER_VENDOR_ENTITIES[t.tenderId] || { name: "Certified Vendor", settlementId: `VPA-TND${t.tenderId}` };
-            const tenderCapInr = Math.round(t.allocatedCap * 269280);
-            const standardTrancheCap = Math.round(tenderCapInr / 4);
+            <div className="flex items-center gap-1">
+              {[1, 2, 3, 4].map((tIdx) => (
+                <button
+                  key={tIdx}
+                  type="button"
+                  onClick={() => setSelectedTrancheIdx(tIdx)}
+                  className={`btn-brutal text-[10px] font-bold px-2.5 py-1.5 rounded border border-black cursor-pointer ${
+                    selectedTrancheIdx === tIdx ? "bg-black text-white" : "bg-white text-black hover:bg-sage"
+                  }`}
+                >
+                  T{tIdx}
+                </button>
+              ))}
+            </div>
+          </div>
 
-            return (
-              <button
-                key={t.tenderId}
-                type="button"
-                onClick={() => setSelectedTenderId(t.tenderId)}
-                className={`card-tactile text-left p-3.5 rounded-2xl border-2 border-black flex flex-col justify-between gap-2.5 cursor-pointer ${
-                  isSelected ? "bg-primary text-black shadow-brutal-sm" : "bg-white text-black hover:bg-sage"
-                }`}
-              >
-                <div className="flex items-center justify-between text-[10px] font-bold">
-                  <span className="bg-charcoal text-white px-1.5 py-0.5 rounded">TENDER #{t.tenderId}</span>
-                  <span className={`px-1.5 py-0.5 rounded border border-black uppercase text-[9px] ${
-                    t.isSettled ? "bg-emerald-200 text-emerald-950 font-black" : "bg-white text-black"
-                  }`}>
-                    {t.isSettled ? "SETTLED" : "ACTIVE"}
-                  </span>
-                </div>
-                <div className="font-heading font-black text-xs uppercase line-clamp-1">
-                  {t.title}
-                </div>
-                <div className="text-[10px] text-black/70 truncate">
-                  Vendor: <strong className="text-black">{vInfo.name}</strong>
-                </div>
-                <div className="text-[10px] font-black border-t border-black/20 pt-1.5 flex items-center justify-between">
-                  <span>Tranche Cap (25%):</span>
-                  <span className="font-heading font-black text-xs text-black">{formatInr(standardTrancheCap)}</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Target Tranche Cap Live Benchmark Pill */}
-      <div className="p-3.5 rounded-xl border-2 border-black bg-primary/10 flex flex-wrap items-center justify-between gap-3 shadow-brutal-xs">
-        <div className="flex items-center gap-2.5">
-          <Building2 className="w-5 h-5 text-black shrink-0" />
-          <div className="flex flex-col">
-            <span className="font-heading font-black text-xs uppercase text-black">
-              Locked Vendor: {vendorInfo.name} ({vendorInfo.settlementId})
-            </span>
-            <span className="text-[11px] text-black/70">
-              Target: Tender #{targetTender.tenderId} • Tranche #{selectedTrancheIdx} Cap: <strong className="text-black">{formatInr(trancheCapInr)}</strong>
-            </span>
+          <div className="px-3 py-1 rounded-lg border border-black bg-amber-100 text-amber-950 font-mono text-[11px] font-black">
+            Tranche Cap: {formatInr(trancheCapInr)} • {vendorInfo.name}
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {[1, 2, 3, 4].map((tIdx) => (
+        {/* Scenario Pills + Upload + Execute Trigger */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-black/15">
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              key={tIdx}
               type="button"
-              onClick={() => setSelectedTrancheIdx(tIdx)}
-              className={`btn-brutal text-[10px] font-bold px-2.5 py-1 rounded border border-black cursor-pointer ${
-                selectedTrancheIdx === tIdx ? "bg-black text-white" : "bg-white text-black hover:bg-sage"
+              onClick={() => {
+                setScenarioMode("OVER_BUDGET");
+                setCustomDemandInr(1500000);
+              }}
+              className={`btn-brutal text-[11px] font-heading font-black px-3 py-1.5 rounded-lg border-2 border-black uppercase cursor-pointer ${
+                scenarioMode === "OVER_BUDGET"
+                  ? "bg-red-700 text-white"
+                  : "bg-white text-black hover:bg-red-50"
               }`}
             >
-              Tranche {tIdx} (25%)
+              Over-Budget (₹15,00,000)
             </button>
-          ))}
-        </div>
-      </div>
 
-      {/* ── STEP 2: SELECT WORK PROOF INVOICE SCENARIO ─────────────── */}
-      <div className="flex flex-col gap-2">
-        <span className="text-[11px] uppercase font-bold text-black/70 flex items-center gap-1.5">
-          <FileText className="w-3.5 h-3.5 text-black" />
-          <span>Step 2: Submit Work Proof Document (Test Normal vs Over-Budget Auto-Freeze):</span>
-        </span>
+            <button
+              type="button"
+              onClick={() => setScenarioMode("CLEAN")}
+              className={`btn-brutal text-[11px] font-heading font-black px-3 py-1.5 rounded-lg border-2 border-black uppercase cursor-pointer ${
+                scenarioMode === "CLEAN"
+                  ? "bg-emerald-600 text-white"
+                  : "bg-white text-black hover:bg-emerald-50"
+              }`}
+            >
+              Clean Bill (₹1,20,000)
+            </button>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {/* Preset A: Over-Budget Demand (Prompt Requirement) */}
-          <button
-            type="button"
-            onClick={() => {
-              setScenarioMode("OVER_BUDGET");
-              setCustomDemandInr(1500000);
-            }}
-            className={`card-tactile text-left p-4 rounded-2xl border-2 border-black flex flex-col gap-2 cursor-pointer ${
-              scenarioMode === "OVER_BUDGET"
-                ? "bg-brutal-red text-white shadow-brutal"
-                : "bg-white text-black hover:bg-red-50"
-            }`}
-          >
-            <div className="flex items-center justify-between text-[10px] font-bold">
-              <span className="bg-white text-brutal-red px-1.5 py-0.5 rounded font-black flex items-center gap-1">
-                <AlertTriangle className="w-3 h-3 text-brutal-red" />
-                <span>OVER-BUDGET TEST</span>
-              </span>
-              <span className="text-[9px] opacity-80 uppercase">DEMAND ₹15,00,000</span>
-            </div>
-            <div className="font-heading font-black text-sm uppercase">
-              🚨 Over-Budget Demand (₹15L vs ₹10L Cap)
-            </div>
-            <p className="text-[10px] opacity-90 leading-tight">
-              Simulates vendor demanding ₹15,00,000 exceeding the ₹10,00,000 cap by +₹5,00,000 (+50%). Triggers instant smart contract auto-freeze.
-            </p>
-          </button>
+            <button
+              type="button"
+              onClick={() => setScenarioMode("TAMPERED")}
+              className={`btn-brutal text-[11px] font-heading font-black px-3 py-1.5 rounded-lg border-2 border-black uppercase cursor-pointer ${
+                scenarioMode === "TAMPERED"
+                  ? "bg-red-700 text-white"
+                  : "bg-white text-black hover:bg-red-50"
+              }`}
+            >
+              Tampered Bill (₹4,20,000)
+            </button>
 
-          {/* Preset B: Genuine Within Cap */}
-          <button
-            type="button"
-            onClick={() => setScenarioMode("CLEAN")}
-            className={`card-tactile text-left p-4 rounded-2xl border-2 border-black flex flex-col gap-2 cursor-pointer ${
-              scenarioMode === "CLEAN"
-                ? "bg-charcoal text-white shadow-brutal"
-                : "bg-white text-black hover:bg-sage"
-            }`}
-          >
-            <div className="flex items-center justify-between text-[10px] font-bold">
-              <span className="text-emerald-400 flex items-center gap-1">
-                <Check className="w-3 h-3" />
-                <span>GENUINE CLAIM</span>
-              </span>
-              <span className="text-[9px] opacity-70 uppercase">DEMAND ₹1,20,000</span>
-            </div>
-            <div className="font-heading font-black text-sm uppercase">
-              Clean Milestone Bill (₹1,20,000)
-            </div>
-            <p className="text-[10px] opacity-80 leading-tight">
-              Within authorized tranche cap of ₹10,00,000. Verified ELA &amp; genuine OCR line-items disburse directly to locked vendor.
-            </p>
-          </button>
-
-          {/* Preset C: Custom File / Scan Upload Box */}
-          <div className={`p-3.5 rounded-xl border-2 border-black flex flex-col justify-between gap-2 ${
-            scenarioMode === "CUSTOM" ? "bg-sage/40" : "bg-white"
-          }`}>
-            <div className="flex items-center justify-between text-[10px] font-bold text-black/70 uppercase">
-              <span>Upload Work Proof Scan</span>
-              <span>PNG / PDF</span>
-            </div>
-
-            <input
-              type="file"
-              accept="image/*,application/pdf"
-              onChange={handleFileChange}
-              className="text-[10px] font-mono file:mr-2 file:py-1 file:px-2.5 file:rounded file:border file:border-black file:text-[10px] file:bg-white file:text-black cursor-pointer"
-            />
-
-            <div className="flex items-center gap-1.5 pt-1">
-              <span className="text-[10px] text-black/60 font-bold">Demand (₹):</span>
+            <label className="btn-brutal text-[11px] font-heading font-black px-3 py-1.5 rounded-lg border-2 border-black bg-white hover:bg-sage text-black uppercase cursor-pointer inline-flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5" />
+              <span>{customFileName ? customFileName.slice(0, 16) : "Upload File"}</span>
               <input
-                type="number"
-                value={customDemandInr}
-                onChange={(e) => {
-                  setCustomDemandInr(parseFloat(e.target.value) || 0);
-                  setScenarioMode("CUSTOM");
-                }}
-                className="w-full px-2 py-1 text-[11px] font-bold bg-white border border-black rounded"
-                placeholder="1500000"
+                type="file"
+                accept="image/*,application/pdf"
+                onChange={handleFileChange}
+                className="hidden"
               />
-            </div>
+            </label>
+
+            {scenarioMode === "CUSTOM" && (
+              <div className="flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-black">
+                <span className="text-[10px] font-bold text-black/70">₹</span>
+                <input
+                  type="number"
+                  value={customDemandInr}
+                  onChange={(e) => setCustomDemandInr(parseFloat(e.target.value) || 0)}
+                  className="w-24 text-[11px] font-bold bg-transparent focus:outline-none"
+                  placeholder="120000"
+                />
+              </div>
+            )}
           </div>
+
+          <button
+            type="button"
+            disabled={isProcessing}
+            onClick={handleExecuteVerification}
+            className="btn-tactile bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-5 py-2.5 rounded-xl uppercase tracking-tight flex items-center gap-2 cursor-pointer disabled:opacity-50"
+          >
+            <ScanLine className="w-4 h-4 text-black" />
+            <span>{isProcessing ? "VERIFYING..." : "RUN WORK VERIFICATION →"}</span>
+          </button>
         </div>
       </div>
 
-      {/* ── STEP 3: 4-STAGE AUTOMATED VERIFICATION PIPELINE ─────────── */}
-      <div className="flex flex-col gap-2 pt-2 border-t border-black/20">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] uppercase font-bold text-black/70 flex items-center gap-1.5">
-            <Sliders className="w-3.5 h-3.5 text-black" />
-            <span>Step 3: Verification Pipeline Stages:</span>
-          </span>
-          <span className="text-[10px] text-black/60 font-bold">
-            Autonomous multi-rail cryptographic inspection
-          </span>
+      {/* ── SINGLE-SLOT DOTTED STEP REPLACEMENT CONTAINER ───────────── */}
+      {activePipelineStep && (
+        <div className="p-5 rounded-2xl border-2 border-black bg-[#faf8f4] shadow-brutal-sm flex flex-col gap-4">
+          {/* Compact Dotted Connector (• • •) */}
+          <div className="flex items-center justify-center gap-2 sm:gap-3">
+            {Array.from({ length: activePipelineStep.totalSteps }, (_, idx) => {
+              const stepNum = idx + 1;
+              const isCompleted =
+                stepNum < activePipelineStep.step_index ||
+                (stepNum === activePipelineStep.step_index &&
+                  activePipelineStep.status === "PASSED");
+              const isFailed =
+                stepNum === activePipelineStep.step_index &&
+                activePipelineStep.status === "FAILED";
+              const isCurrent =
+                stepNum === activePipelineStep.step_index &&
+                activePipelineStep.status === "RUNNING";
+
+              return (
+                <React.Fragment key={stepNum}>
+                  <span
+                    className={`w-3.5 h-3.5 rounded-full border-2 border-black transition-all ${
+                      isFailed
+                        ? "bg-red-600 scale-110"
+                        : isCompleted
+                        ? "bg-emerald-500"
+                        : isCurrent
+                        ? "bg-amber-400 animate-pulse scale-125"
+                        : "bg-white"
+                    }`}
+                  />
+                  {idx < activePipelineStep.totalSteps - 1 && (
+                    <span className="font-mono text-xs font-black tracking-[0.25em] text-black/40 select-none">
+                      • • •
+                    </span>
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </div>
+
+          {/* Single Active Check Container (Replaces Step-by-Step in Place) */}
+          <div className="p-4 rounded-xl border-2 border-black bg-white flex items-center justify-between gap-4 shadow-brutal-xs transition-all">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className={`w-9 h-9 rounded-lg border-2 border-black flex items-center justify-center font-heading font-black text-xs shrink-0 ${
+                  activePipelineStep.status === "FAILED"
+                    ? "bg-red-600 text-white"
+                    : activePipelineStep.status === "PASSED"
+                    ? "bg-emerald-500 text-black"
+                    : "bg-primary text-black animate-pulse"
+                }`}
+              >
+                {activePipelineStep.step_index}/{activePipelineStep.totalSteps}
+              </div>
+              <div className="min-w-0">
+                <div className="font-heading font-black text-sm uppercase text-black">
+                  {activePipelineStep.stage_label}
+                </div>
+                <p className="font-body text-xs text-black/80 font-semibold leading-snug">
+                  {activePipelineStep.active_check}
+                </p>
+              </div>
+            </div>
+
+            <span
+              className={`px-2.5 py-1 rounded border font-heading font-black text-[10px] uppercase shrink-0 ${
+                activePipelineStep.status === "FAILED"
+                  ? "bg-red-100 text-red-900 border-red-700"
+                  : activePipelineStep.status === "PASSED"
+                  ? "bg-emerald-100 text-emerald-950 border-emerald-700"
+                  : "bg-amber-100 text-amber-950 border-amber-700"
+              }`}
+            >
+              {activePipelineStep.status === "FAILED"
+                ? "FLAGGED"
+                : activePipelineStep.status === "PASSED"
+                ? "PASSED"
+                : "CHECKING"}
+            </span>
+          </div>
         </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-[10px]">
-          {/* Stage 1: Ingestion & SHA-256 */}
-          <div className={`p-3 rounded-xl border-2 border-black flex flex-col gap-1 transition-all ${
-            activeStage === 1 ? "bg-primary shadow-brutal animate-pulse" : "bg-white shadow-brutal-xs"
-          }`}>
-            <div className="flex items-center justify-between font-bold">
-              <span>1. DOCUMENT INGESTION</span>
-              {activeStage > 1 ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <span className="opacity-40">STAGE 1</span>}
-            </div>
-            <div className="font-heading font-black text-xs uppercase text-black">
-              SHA-256 Checksum
-            </div>
-            <span className="text-[9px] text-black/70 leading-tight">
-              Cryptographic byte integrity verification &amp; non-repudiation commitment.
-            </span>
-          </div>
-
-          {/* Stage 2: Tesseract OCR Extraction */}
-          <div className={`p-3 rounded-xl border-2 border-black flex flex-col gap-1 transition-all ${
-            activeStage === 2 ? "bg-primary shadow-brutal animate-pulse" : "bg-white shadow-brutal-xs"
-          }`}>
-            <div className="flex items-center justify-between font-bold">
-              <span>2. TESSERACT OCR</span>
-              {activeStage > 2 ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <span className="opacity-40">STAGE 2</span>}
-            </div>
-            <div className="font-heading font-black text-xs uppercase text-black">
-              Line-Item Extraction
-            </div>
-            <span className="text-[9px] text-black/70 leading-tight">
-              Extracts GSTIN, invoice date, line items, and claimed monetary amounts.
-            </span>
-          </div>
-
-          {/* Stage 3: Image Integrity Check */}
-          <div className={`p-3 rounded-xl border-2 border-black flex flex-col gap-1 transition-all ${
-            activeStage === 3 ? "bg-primary shadow-brutal animate-pulse" : "bg-white shadow-brutal-xs"
-          }`}>
-            <div className="flex items-center justify-between font-bold">
-              <span>3. IMAGE INTEGRITY</span>
-              {activeStage > 3 ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <span className="opacity-40">STAGE 3</span>}
-            </div>
-            <div className="font-heading font-black text-xs uppercase text-black">
-              Tamper &amp; Clone Check
-            </div>
-            <span className="text-[9px] text-black/70 leading-tight">
-              Checks whether the uploaded bill or photo was edited or reused elsewhere.
-            </span>
-          </div>
-
-          {/* Stage 4: Tranche Cap & Variance Comparison */}
-          <div className={`p-3 rounded-xl border-2 border-black flex flex-col gap-1 transition-all ${
-            activeStage === 4 ? "bg-primary shadow-brutal animate-pulse" : "bg-white shadow-brutal-xs"
-          }`}>
-            <div className="flex items-center justify-between font-bold">
-              <span>4. TRANCHE VARIANCE</span>
-              {activeStage > 4 ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <span className="opacity-40">STAGE 4</span>}
-            </div>
-            <div className="font-heading font-black text-xs uppercase text-black">
-              Cap Enforcement
-            </div>
-            <span className="text-[9px] text-black/70 leading-tight">
-              Compares OCR amount vs remaining cap. Arms auto-freeze if variance &gt; 0.
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Execution Trigger Button */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-        <p className="font-mono text-xs text-black/70 max-w-xl">
-          Runs automated OCR extraction, variance comparison, and Solidity smart contract validation in real-time.
-        </p>
-
-        <button
-          type="button"
-          disabled={isProcessing}
-          onClick={handleExecuteVerification}
-          className="btn-tactile bg-primary hover:bg-yellow-400 text-black font-heading font-black text-xs px-6 py-3 rounded-xl uppercase tracking-tight flex items-center gap-2 cursor-pointer disabled:opacity-50"
-        >
-          <ScanLine className="w-4 h-4 text-black" />
-          <span>
-            {isProcessing ? "PROCESSING OCR & EVALUATING SMART CONTRACT..." : "RUN OCR & EXECUTE WORK-VERIFICATION →"}
-          </span>
-        </button>
-      </div>
+      )}
 
       {/* ── STEP 4: PLAIN-ENGLISH VERDICT CARD + DEDICATED FORENSIC SCAN VIEW ── */}
       {verificationResult && (
@@ -792,6 +813,29 @@ export function OcrWorkVerificationPanel() {
                   </div>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/flow-tracer?tender=${verificationResult.tenderId}&tranche=${verificationResult.trancheIndex}&hash=${encodeURIComponent(verificationResult.workProofHash)}`}
+                      className="btn-brutal bg-charcoal hover:bg-black text-primary font-heading font-black text-xs px-3.5 py-1.5 rounded-lg border-2 border-black uppercase inline-flex items-center gap-1.5 shadow-brutal-xs"
+                    >
+                      <Activity className="w-3.5 h-3.5" />
+                      <span>TRACE FROZEN FUNDS →</span>
+                    </Link>
+
+                    {appealNotice ? (
+                      <span className={`px-2.5 py-1 rounded-lg border-2 font-heading font-black text-[10px] uppercase ${SEMANTIC_BADGE_CLASSES.APPEAL_REVIEW}`}>
+                        📩 APPEAL SUBMITTED
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setIsAppealOpen((v) => !v)}
+                        className={`btn-brutal px-3.5 py-1.5 rounded-lg border-2 font-heading font-black text-xs uppercase inline-flex items-center gap-1.5 shadow-brutal-xs cursor-pointer ${SEMANTIC_BUTTON_CLASSES.APPEAL_REVIEW}`}
+                      >
+                        <Flag className="w-3.5 h-3.5" />
+                        <span>REPORT</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={handleUnfreezeVault}
@@ -816,6 +860,72 @@ export function OcrWorkVerificationPanel() {
                 )
               }
             />
+          )}
+
+          {isAppealOpen && verificationResult.status !== "APPROVED" && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setAppealSubmitting(true);
+                const res = await ledger.submitTrancheAppeal({
+                  tenderId: verificationResult.tenderId,
+                  trancheId: verificationResult.trancheIndex,
+                  reason: appealReason,
+                  flaggedHash: verificationResult.workProofHash,
+                  invoiceNo: verificationResult.ocrExtractedInvoiceNo,
+                  frozenAmount: verificationResult.invoicedAmountInr,
+                  vendorName: verificationResult.ocrExtractedVendor,
+                });
+                setAppealSubmitting(false);
+                if (res.success) {
+                  setAppealNotice(
+                    `Appeal submitted for Tender #${verificationResult.tenderId}, Tranche #${verificationResult.trancheIndex}. Donor review notified.`
+                  );
+                  setIsAppealOpen(false);
+                  setAppealReason("");
+                }
+              }}
+              className="p-4 rounded-xl border-2 border-blue-700 bg-blue-50 text-blue-950 flex flex-col gap-3 shadow-brutal-sm"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-heading font-black text-xs uppercase text-blue-950 flex items-center gap-1.5">
+                  <Flag className="w-4 h-4 text-blue-700" />
+                  <span>Submit Appeal to Donors ({verificationResult.ocrExtractedInvoiceNo})</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsAppealOpen(false)}
+                  className="text-[10px] font-bold uppercase underline cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+              <textarea
+                rows={2}
+                required
+                minLength={8}
+                value={appealReason}
+                onChange={(e) => setAppealReason(e.target.value)}
+                placeholder="Explain why this milestone invoice should be reviewed or reconsidered..."
+                className="w-full p-2.5 rounded-lg border-2 border-blue-800 bg-white font-mono text-xs text-black focus:outline-none"
+              />
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={appealSubmitting}
+                  className={`btn-brutal px-4 py-2 rounded-lg border-2 font-heading font-black text-xs uppercase cursor-pointer ${SEMANTIC_BUTTON_CLASSES.APPEAL_REVIEW}`}
+                >
+                  {appealSubmitting ? "SUBMITTING..." : "SEND APPEAL FOR DONOR REVIEW →"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {appealNotice && (
+            <div className="p-3 rounded-xl border-2 border-blue-700 bg-blue-50 text-blue-950 font-mono text-xs font-bold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0" />
+              <span>{appealNotice}</span>
+            </div>
           )}
         </div>
       )}

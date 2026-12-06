@@ -1092,14 +1092,120 @@ async def upload_custom_receipt(
         }]
     }
 
-@app.post("/api/verify-tranche-proof")
-async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(require_ngo_role)):
-    """
-    Forensic OCR, ELA pixel validation, duplicate-invoice/hash-mismatch guard, and canonical
-    bytes32 proof generator for PurposeBoundEscrow.sol. Restricted strictly to NGO role (403 for DONOR).
-    """
+def build_verification_pipeline_telemetry(
+    *,
+    invoice_no: str,
+    vendor_name: str,
+    work_proof_hash: str,
+    amount_inr: float,
+    tranche_cap_inr: float,
+    ela_score: float = 4.2,
+    hash_mismatch: bool = False,
+    is_duplicate: bool = False,
+    duplicate_origin: Optional[str] = None,
+    is_tampered: bool = False,
+    is_over_budget: bool = False,
+) -> dict:
+    """Builds backend step-by-step pipeline telemetry (`step_index`, `stage_label`, `active_check`) and finalStatus."""
+    sha_short = f"{work_proof_hash[:12]}..." if work_proof_hash else "pending"
+    amount_text = f"₹{amount_inr:,.0f}"
+    cap_text = f"₹{tranche_cap_inr:,.0f}"
+    variance_inr = round(amount_inr - tranche_cap_inr, 2)
+    variance_pct = round((variance_inr / tranche_cap_inr) * 100, 1) if tranche_cap_inr > 0 else 0.0
+
+    steps = []
+    # Step 1: Document Ingestion & SHA-256 Check
+    if hash_mismatch:
+        steps.append({
+            "step_index": 1,
+            "stage_label": "Document Integrity Check",
+            "active_check": f"File fingerprint mismatch on invoice {invoice_no} ({sha_short}).",
+            "status": "FAILED",
+        })
+        final_status = "AUTO_FROZEN"
+    else:
+        steps.append({
+            "step_index": 1,
+            "stage_label": "Document Integrity Check",
+            "active_check": f"Verified digital fingerprint for invoice {invoice_no} ({sha_short}).",
+            "status": "PASSED",
+        })
+
+        # Step 2: OCR Line-Item & Amount Extraction
+        steps.append({
+            "step_index": 2,
+            "stage_label": "Invoice Scan (OCR)",
+            "active_check": f"Extracted {vendor_name} bill totaling {amount_text} INR.",
+            "status": "PASSED",
+        })
+
+        # Step 3: pHash & Tamper / Duplicate Audit
+        if is_duplicate:
+            steps.append({
+                "step_index": 3,
+                "stage_label": "Tamper & Duplicate Audit",
+                "active_check": f"Duplicate invoice detected: already anchored under {duplicate_origin or 'another tranche'}.",
+                "status": "FAILED",
+            })
+            final_status = "AUTO_FROZEN"
+        elif is_tampered:
+            steps.append({
+                "step_index": 3,
+                "stage_label": "Tamper & Duplicate Audit",
+                "active_check": f"Possible digital editing flagged on invoice {invoice_no} ({amount_text} INR).",
+                "status": "FAILED",
+            })
+            final_status = "AUTO_FROZEN"
+        else:
+            steps.append({
+                "step_index": 3,
+                "stage_label": "Tamper & Duplicate Audit",
+                "active_check": f"Confirmed invoice {invoice_no} is unique with consistent image quality.",
+                "status": "PASSED",
+            })
+
+            # Step 4: Tranche-Cap Variance Check
+            if is_over_budget:
+                steps.append({
+                    "step_index": 4,
+                    "stage_label": "Milestone Cap Check",
+                    "active_check": (
+                        f"Claimed {amount_text} INR exceeds {cap_text} INR cap by "
+                        f"+₹{variance_inr:,.0f} ({variance_pct:+.1f}%). Funds frozen."
+                    ),
+                    "status": "FAILED",
+                })
+                final_status = "AUTO_FROZEN"
+            else:
+                steps.append({
+                    "step_index": 4,
+                    "stage_label": "Milestone Cap Check",
+                    "active_check": f"Confirmed {amount_text} INR claim is within the {cap_text} INR milestone cap.",
+                    "status": "PASSED",
+                })
+                final_status = "VERIFIED"
+
+    current_step = steps[-1]
+    return {
+        "step_index": current_step["step_index"],
+        "stage_label": current_step["stage_label"],
+        "active_check": current_step["active_check"],
+        "pipelineSteps": steps,
+        "finalStatus": final_status,
+        "varianceInr": variance_inr,
+        "variancePct": variance_pct,
+        "trancheCapInr": tranche_cap_inr,
+    }
+
+
+async def _execute_tranche_verification_pipeline(
+    request: Request,
+    *,
+    persist: bool = True,
+    actor_user_id: str = "SIMULATOR",
+):
     content_type = request.headers.get("content-type", "")
-    
+
     file_bytes = None
     tender_id = 4
     tranche_index = 1
@@ -1154,21 +1260,23 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
                 is_forged_flag = str(form.get("isForged") or form.get("is_forged")).lower() in ("true", "1")
             if form.get("expectedProofHash") or form.get("submittedFileHash"):
                 expected_proof_hash = str(form.get("expectedProofHash") or form.get("submittedFileHash"))
-            
+
             uploaded_file = form.get("file")
             if uploaded_file and hasattr(uploaded_file, "read"):
                 file_bytes = await uploaded_file.read()
         except Exception as e:
             print(f"Form parsing error: {e}")
 
-    # OCR and ELA analysis
+    # OCR, pHash, and ELA analysis
     extracted_text = ""
     ela_score = 4.2
     ela_b64 = generate_synthetic_ela_heatmap(is_forged_flag)
+    phash_hex = "f8c39a11b4e27005" if is_forged_flag else "f8c39a11b4e27001"
 
     if file_bytes and len(file_bytes) > 0:
         try:
             img = Image.open(io.BytesIO(file_bytes))
+            phash_hex = str(imagehash.phash(img))
             computed_score, computed_b64 = compute_real_ela_heatmap(img)
             ela_score = computed_score
             ela_b64 = computed_b64
@@ -1204,6 +1312,15 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
             amount_inr=invoiced_amount_inr,
             hash_mismatch=True,
         )
+        mismatch_telemetry = build_verification_pipeline_telemetry(
+            invoice_no=invoice_no,
+            vendor_name=vendor_name,
+            work_proof_hash=work_proof_hash,
+            amount_inr=invoiced_amount_inr,
+            tranche_cap_inr=tranche_cap_inr,
+            ela_score=ela_score,
+            hash_mismatch=True,
+        )
         raise HTTPException(
             status_code=409,
             detail={
@@ -1214,6 +1331,7 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
                 "forensicStatus": mismatch_meta["forensicStatus"],
                 "forensicBadge": mismatch_meta["forensicBadge"],
                 "forensicSummary": mismatch_meta["forensicSummary"],
+                **mismatch_telemetry,
             },
         )
 
@@ -1224,150 +1342,174 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
         tax_id,
         f"Tranche {tranche_index} Milestone Work ({category})",
         f"INR {invoiced_amount_inr:,.2f}",
-        f"Beneficiary Cluster Tender #{tender_id}"
+        f"Beneficiary Cluster Tender #{tender_id}",
     )
 
-    # Backend duplicate-invoice / duplicate-nullifier / duplicate-hash guard
-    duplicate_record = await find_duplicate_proof(
-        hash_code=work_proof_hash,
-        invoice_no=invoice_no,
-        semantic_nullifier=nullifier,
-    )
-    scope_match = GLOBAL_NULLIFIER_SCOPE.get(nullifier)
-    in_registry = bool(duplicate_record) or (nullifier in GLOBAL_NULLIFIER_REGISTRY)
-
-    if in_registry:
-        same_tranche = (
-            is_same_tender_tranche(duplicate_record, tender_id, tranche_index)
-            if duplicate_record
-            else (
-                scope_match is not None
-                and scope_match.get("tenderId") == tender_id
-                and scope_match.get("trancheId") == tranche_index
-            )
+    if persist:
+        duplicate_record = await find_duplicate_proof(
+            hash_code=work_proof_hash,
+            invoice_no=invoice_no,
+            semantic_nullifier=nullifier,
         )
-        if same_tranche:
-            anchored_verdict = (duplicate_record or {}).get("verdict", "APPROVED")
-            same_tranche_tampered = bool((duplicate_record or {}).get("isTampered", is_tampered))
-            same_meta = build_forensic_verdict_summary(
+        scope_match = GLOBAL_NULLIFIER_SCOPE.get(nullifier)
+        in_registry = bool(duplicate_record) or (nullifier in GLOBAL_NULLIFIER_REGISTRY)
+
+        if in_registry:
+            same_tranche = (
+                is_same_tender_tranche(duplicate_record, tender_id, tranche_index)
+                if duplicate_record
+                else (
+                    scope_match is not None
+                    and scope_match.get("tenderId") == tender_id
+                    and scope_match.get("trancheId") == tranche_index
+                )
+            )
+            if same_tranche:
+                anchored_verdict = (duplicate_record or {}).get("verdict", "APPROVED")
+                same_tranche_tampered = bool((duplicate_record or {}).get("isTampered", is_tampered))
+                same_tranche_over = anchored_verdict == "OVER_BUDGET_CIRCUIT_BREAKER" or is_over_budget
+                same_meta = build_forensic_verdict_summary(
+                    invoice_no=invoice_no,
+                    amount_inr=invoiced_amount_inr,
+                    tranche_cap_inr=tranche_cap_inr,
+                    ela_score=ela_score,
+                    is_tampered=same_tranche_tampered or anchored_verdict == "TAMPERED_CIRCUIT_BREAKER",
+                    is_over_budget=same_tranche_over,
+                    same_tranche_reused=True,
+                )
+                same_telemetry = build_verification_pipeline_telemetry(
+                    invoice_no=invoice_no,
+                    vendor_name=vendor_name,
+                    work_proof_hash=(duplicate_record or {}).get("hash", work_proof_hash),
+                    amount_inr=invoiced_amount_inr,
+                    tranche_cap_inr=tranche_cap_inr,
+                    ela_score=ela_score,
+                    is_tampered=same_tranche_tampered or anchored_verdict == "TAMPERED_CIRCUIT_BREAKER",
+                    is_over_budget=same_tranche_over,
+                )
+                return {
+                    "success": not same_tranche_tampered and not same_tranche_over,
+                    "verified": not same_tranche_tampered and not same_tranche_over,
+                    "duplicate": False,
+                    "idempotentSameTranche": True,
+                    "message": (
+                        f"Proof already anchored for Tender #{tender_id}, Tranche #{tranche_index} "
+                        "— re-submission accepted without duplicate fault."
+                    ),
+                    "workProofHash": (duplicate_record or {}).get("hash", work_proof_hash),
+                    "tenderId": tender_id,
+                    "trancheId": tranche_index,
+                    "trancheIndex": tranche_index,
+                    "invoicedAmountInr": invoiced_amount_inr,
+                    "vendorName": vendor_name,
+                    "invoiceNo": invoice_no,
+                    "extractedOcrText": extracted_text[:200],
+                    "isTampered": is_tampered,
+                    "elaScore": ela_score,
+                    "perceptualHash": phash_hex,
+                    "elaHeatmapBase64": ela_b64,
+                    "semanticNullifier": nullifier,
+                    "merkleRoot": merkle_root,
+                    "verdict": anchored_verdict,
+                    "forensicStatus": same_meta["forensicStatus"],
+                    "forensicBadge": same_meta["forensicBadge"],
+                    "forensicSummary": same_meta["forensicSummary"],
+                    "failureReason": None,
+                    "merkleLeaves": leaves,
+                    **same_telemetry,
+                }
+
+            orig_tender = (
+                (duplicate_record or {}).get("tenderId")
+                if duplicate_record
+                else (scope_match or {}).get("tenderId")
+            )
+            orig_tranche = (
+                (
+                    duplicate_record.get("trancheId")
+                    if duplicate_record and duplicate_record.get("trancheId") is not None
+                    else duplicate_record.get("trancheIndex")
+                )
+                if duplicate_record
+                else (scope_match or {}).get("trancheId")
+            )
+            origin_desc = (
+                f"Tender #{orig_tender}, Tranche #{orig_tranche}"
+                if orig_tender is not None and orig_tranche is not None
+                else str(GLOBAL_NULLIFIER_REGISTRY.get(nullifier) or "an earlier verification record")
+            )
+            block_reason = f"Cross-tranche duplicate fraud attempt blocked: proof/invoice was already anchored under {origin_desc}."
+            blocked_record = await block_tranche_allocation(
+                tender_id=tender_id,
+                tranche_id=tranche_index,
+                blocked_amount=invoiced_amount_inr,
+                block_reason=block_reason,
+                attempted_hash=work_proof_hash,
                 invoice_no=invoice_no,
+                triggered_by=actor_user_id,
+            )
+            notif_record = await insert_notification({
+                "type": "FUND_BLOCKED",
+                "tenderId": int(tender_id),
+                "trancheId": int(tranche_index),
+                "amount": float(invoiced_amount_inr),
+                "claimedAmountInr": float(invoiced_amount_inr),
+                "hash": work_proof_hash,
+                "proofHash": work_proof_hash,
+                "vendorName": vendor_name,
+                "status": "FUND_BLOCKED",
+                "title": f"Fund Release Blocked: Tender #{tender_id} Tranche #{tranche_index}",
+                "description": block_reason,
+                "read": False,
+                "isRead": False,
+            })
+            dup_meta = build_forensic_verdict_summary(
+                invoice_no=invoice_no,
+                amount_inr=invoiced_amount_inr,
+                is_duplicate=True,
+                duplicate_origin=origin_desc,
+            )
+            dup_telemetry = build_verification_pipeline_telemetry(
+                invoice_no=invoice_no,
+                vendor_name=vendor_name,
+                work_proof_hash=work_proof_hash,
                 amount_inr=invoiced_amount_inr,
                 tranche_cap_inr=tranche_cap_inr,
                 ela_score=ela_score,
-                is_tampered=same_tranche_tampered or anchored_verdict == "TAMPERED_CIRCUIT_BREAKER",
-                is_over_budget=anchored_verdict == "OVER_BUDGET_CIRCUIT_BREAKER",
-                same_tranche_reused=True,
+                is_duplicate=True,
+                duplicate_origin=origin_desc,
             )
-            return {
-                "success": True,
-                "verified": True,
-                "duplicate": False,
-                "idempotentSameTranche": True,
-                "message": (
-                    f"Proof already anchored for Tender #{tender_id}, Tranche #{tranche_index} "
-                    "— re-submission accepted without duplicate fault."
-                ),
-                "workProofHash": (duplicate_record or {}).get("hash", work_proof_hash),
-                "tenderId": tender_id,
-                "trancheId": tranche_index,
-                "trancheIndex": tranche_index,
-                "invoicedAmountInr": invoiced_amount_inr,
-                "vendorName": vendor_name,
-                "invoiceNo": invoice_no,
-                "extractedOcrText": extracted_text[:200],
-                "isTampered": is_tampered,
-                "elaScore": ela_score,
-                "elaHeatmapBase64": ela_b64,
-                "semanticNullifier": nullifier,
-                "merkleRoot": merkle_root,
-                "verdict": anchored_verdict,
-                "forensicStatus": same_meta["forensicStatus"],
-                "forensicBadge": same_meta["forensicBadge"],
-                "forensicSummary": same_meta["forensicSummary"],
-                "failureReason": None,
-                "merkleLeaves": leaves,
-            }
-
-        orig_tender = (
-            (duplicate_record or {}).get("tenderId")
-            if duplicate_record
-            else (scope_match or {}).get("tenderId")
-        )
-        orig_tranche = (
-            (
-                duplicate_record.get("trancheId")
-                if duplicate_record and duplicate_record.get("trancheId") is not None
-                else duplicate_record.get("trancheIndex")
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": block_reason,
+                    "duplicate": True,
+                    "status": "BLOCKED",
+                    "blockedAmount": float(invoiced_amount_inr),
+                    "blockReason": block_reason,
+                    "blockedTranche": blocked_record,
+                    "notification": notif_record,
+                    "originalTenderId": orig_tender,
+                    "originalTrancheId": orig_tranche,
+                    "invoiceNo": invoice_no,
+                    "workProofHash": work_proof_hash,
+                    "semanticNullifier": nullifier,
+                    "verdict": "REJECTED_DUPLICATE",
+                    "forensicStatus": dup_meta["forensicStatus"],
+                    "forensicBadge": dup_meta["forensicBadge"],
+                    "forensicSummary": dup_meta["forensicSummary"],
+                    **dup_telemetry,
+                },
             )
-            if duplicate_record
-            else (scope_match or {}).get("trancheId")
-        )
-        origin_desc = (
-            f"Tender #{orig_tender}, Tranche #{orig_tranche}"
-            if orig_tender is not None and orig_tranche is not None
-            else str(GLOBAL_NULLIFIER_REGISTRY.get(nullifier) or "an earlier verification record")
-        )
-        block_reason = f"Cross-tranche duplicate fraud attempt blocked: proof/invoice was already anchored under {origin_desc}."
-        blocked_record = await block_tranche_allocation(
-            tender_id=tender_id,
-            tranche_id=tranche_index,
-            blocked_amount=invoiced_amount_inr,
-            block_reason=block_reason,
-            attempted_hash=work_proof_hash,
-            invoice_no=invoice_no,
-            triggered_by=ctx.user_id,
-        )
-        notif_record = await insert_notification({
-            "type": "FUND_BLOCKED",
-            "tenderId": int(tender_id),
-            "trancheId": int(tranche_index),
-            "amount": float(invoiced_amount_inr),
-            "claimedAmountInr": float(invoiced_amount_inr),
-            "hash": work_proof_hash,
-            "proofHash": work_proof_hash,
-            "vendorName": vendor_name,
-            "status": "FUND_BLOCKED",
-            "title": f"Fund Release Blocked: Tender #{tender_id} Tranche #{tranche_index}",
-            "description": block_reason,
-            "read": False,
-            "isRead": False,
-        })
-        dup_meta = build_forensic_verdict_summary(
-            invoice_no=invoice_no,
-            amount_inr=invoiced_amount_inr,
-            is_duplicate=True,
-            duplicate_origin=origin_desc,
-        )
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": block_reason,
-                "duplicate": True,
-                "status": "BLOCKED",
-                "blockedAmount": float(invoiced_amount_inr),
-                "blockReason": block_reason,
-                "blockedTranche": blocked_record,
-                "notification": notif_record,
-                "originalTenderId": orig_tender,
-                "originalTrancheId": orig_tranche,
-                "invoiceNo": invoice_no,
-                "workProofHash": work_proof_hash,
-                "semanticNullifier": nullifier,
-                "verdict": "REJECTED_DUPLICATE",
-                "forensicStatus": dup_meta["forensicStatus"],
-                "forensicBadge": dup_meta["forensicBadge"],
-                "forensicSummary": dup_meta["forensicSummary"],
-            },
-        )
 
     verdict = "APPROVED"
     failure_reason = None
     if is_tampered:
         verdict = "TAMPERED_CIRCUIT_BREAKER"
-        failure_reason = f"ELA Pixel Anomaly ({ela_score} > 15.0) detected on invoice digits. Circuit breaker armed."
+        failure_reason = f"Possible editing detected on invoice {invoice_no} (₹{invoiced_amount_inr:,.0f}). Escrow payout frozen."
     elif is_over_budget:
         verdict = "OVER_BUDGET_CIRCUIT_BREAKER"
-        failure_reason = f"Invoiced amount (₹{invoiced_amount_inr:,.0f}) exceeds tranche cap (₹{tranche_cap_inr:,.0f})."
+        failure_reason = f"Claimed ₹{invoiced_amount_inr:,.0f} exceeds the ₹{tranche_cap_inr:,.0f} milestone cap. Funds locked."
 
     forensic_meta = build_forensic_verdict_summary(
         invoice_no=invoice_no,
@@ -1377,29 +1519,40 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
         is_tampered=is_tampered,
         is_over_budget=is_over_budget,
     )
+    pipeline_telemetry = build_verification_pipeline_telemetry(
+        invoice_no=invoice_no,
+        vendor_name=vendor_name,
+        work_proof_hash=work_proof_hash,
+        amount_inr=invoiced_amount_inr,
+        tranche_cap_inr=tranche_cap_inr,
+        ela_score=ela_score,
+        is_tampered=is_tampered,
+        is_over_budget=is_over_budget,
+    )
 
-    # Persist verified or flagged proof record in backend registry
-    await insert_proof_hash({
-        "hash": work_proof_hash,
-        "tenderId": tender_id,
-        "trancheId": tranche_index,
-        "trancheIndex": tranche_index,
-        "vendorName": vendor_name,
-        "invoiceNo": invoice_no,
-        "invoicedAmountInr": invoiced_amount_inr,
-        "semanticNullifier": nullifier,
-        "merkleRoot": merkle_root,
-        "verdict": verdict,
-        "forensicStatus": forensic_meta["forensicStatus"],
-        "forensicBadge": forensic_meta["forensicBadge"],
-        "forensicSummary": forensic_meta["forensicSummary"],
-        "isTampered": is_tampered,
-        "submittedBy": ctx.user_id,
-    })
+    if persist:
+        await insert_proof_hash({
+            "hash": work_proof_hash,
+            "tenderId": tender_id,
+            "trancheId": tranche_index,
+            "trancheIndex": tranche_index,
+            "vendorName": vendor_name,
+            "invoiceNo": invoice_no,
+            "invoicedAmountInr": invoiced_amount_inr,
+            "semanticNullifier": nullifier,
+            "merkleRoot": merkle_root,
+            "verdict": verdict,
+            "finalStatus": pipeline_telemetry["finalStatus"],
+            "forensicStatus": forensic_meta["forensicStatus"],
+            "forensicBadge": forensic_meta["forensicBadge"],
+            "forensicSummary": forensic_meta["forensicSummary"],
+            "isTampered": is_tampered,
+            "submittedBy": actor_user_id,
+        })
 
-    if not is_tampered and not is_over_budget:
-        GLOBAL_NULLIFIER_REGISTRY[nullifier] = f"Tender #{tender_id} Tranche #{tranche_index} ({invoice_no})"
-        GLOBAL_NULLIFIER_SCOPE[nullifier] = {"tenderId": tender_id, "trancheId": tranche_index}
+        if not is_tampered and not is_over_budget:
+            GLOBAL_NULLIFIER_REGISTRY[nullifier] = f"Tender #{tender_id} Tranche #{tranche_index} ({invoice_no})"
+            GLOBAL_NULLIFIER_SCOPE[nullifier] = {"tenderId": tender_id, "trancheId": tranche_index}
 
     return {
         "success": not is_tampered and not is_over_budget,
@@ -1416,6 +1569,7 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
         "extractedOcrText": extracted_text[:200],
         "isTampered": is_tampered,
         "elaScore": ela_score,
+        "perceptualHash": phash_hex,
         "elaHeatmapBase64": ela_b64,
         "semanticNullifier": nullifier,
         "merkleRoot": merkle_root,
@@ -1425,7 +1579,35 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
         "forensicSummary": forensic_meta["forensicSummary"],
         "failureReason": failure_reason,
         "canonicalPayload": canonical_payload,
-        "anchoredOnChain": not is_tampered and not is_over_budget,
+        "anchoredOnChain": persist and (not is_tampered and not is_over_budget),
         "network": "Polygon Amoy & Base Sepolia",
-        "contractAddress": "0x3Af19B02cD319985E1e012399F319114d5e56E1"
+        "contractAddress": "0x3Af19B02cD319985E1e012399F319114d5e56E1",
+        **pipeline_telemetry,
     }
+
+
+@app.post("/api/verify-tranche-proof")
+async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(require_ngo_role)):
+    """
+    Forensic OCR, ELA pixel validation, duplicate-invoice/hash-mismatch guard, and canonical
+    bytes32 proof generator for PurposeBoundEscrow.sol. Restricted strictly to NGO role (403 for DONOR).
+    """
+    return await _execute_tranche_verification_pipeline(
+        request,
+        persist=True,
+        actor_user_id=ctx.user_id,
+    )
+
+
+@app.post("/api/verify-tranche-proof/simulate")
+async def simulate_tranche_verification_pipeline(request: Request):
+    """
+    Executes the same SHA-256 checksum, OCR line-item extraction, pHash/ELA tamper check,
+    and tranche-cap variance evaluation on the backend for evaluation & audit flows without
+    mutating anchored proof registries.
+    """
+    return await _execute_tranche_verification_pipeline(
+        request,
+        persist=False,
+        actor_user_id="SIMULATOR",
+    )

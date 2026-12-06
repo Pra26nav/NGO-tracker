@@ -165,6 +165,10 @@ def test_duplicate_invoice_and_hash_mismatch_gates():
     proof_hash = valid_body["workProofHash"]
     assert valid_body["forensicStatus"] == "VERIFIED"
     assert valid_body["forensicBadge"] == "VERIFIED · CLEAN"
+    assert valid_body["finalStatus"] == "VERIFIED"
+    assert valid_body["step_index"] == 4
+    assert valid_body["stage_label"] == "Milestone Cap Check"
+    assert len(valid_body["pipelineSteps"]) == 4
     assert "₹" in valid_body["forensicSummary"]
 
     # 2b. Same tender + same tranche re-submission is accepted idempotently (200 OK, no duplicate fault)

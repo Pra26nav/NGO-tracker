@@ -906,8 +906,14 @@ function ProjectsPageInner() {
       TENDER_VENDOR_ENTITIES[activeTargetTender.tenderId]?.name ||
       "Vidarbha Certified Infrastructure Vendor";
 
-    const milestoneCaps = [m1Inr, m2Inr, m3Inr, m4Inr];
-    const activeTrancheCapInr = milestoneCaps[proofUploadTrancheId - 1] || m2Inr;
+    const tenderCapInr = Math.round((activeTargetTender?.allocatedCap || 50) * 269280);
+    const milestoneCaps = [
+      Math.round(tenderCapInr * 0.2),
+      Math.round(tenderCapInr * 0.3),
+      Math.round(tenderCapInr * 0.3),
+      Math.round(tenderCapInr * 0.2),
+    ];
+    const activeTrancheCapInr = milestoneCaps[proofUploadTrancheId - 1] || milestoneCaps[1];
 
     const result = ledger.submitTrancheProof({
       tenderId: activeTargetTender.tenderId,
