@@ -6,6 +6,12 @@ import { useEscrowContract } from "@/lib/contracts/useEscrowContract";
 import { TENDER_VENDOR_ENTITIES } from "@/lib/contracts/escrowAbi";
 import { formatInr, ethToInr, inrToEth } from "@/lib/currency";
 import { verifierFetch } from "@/lib/api-sync";
+import { ForensicDocumentAuditor } from "@/components/ForensicDocumentAuditor";
+import {
+  ForensicVerdictCard,
+  resolveForensicVerdictState,
+  type ForensicVerdictStatus,
+} from "@/components/ForensicVerdictCard";
 import {
   ScanLine,
   FileText,
@@ -85,10 +91,14 @@ export function OcrWorkVerificationPanel() {
   // Active Pipeline Execution State
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [activeStage, setActiveStage] = useState<number>(0); // 0 = idle, 1 = ingest, 2 = OCR, 3 = ELA/pHash, 4 = Variance & Smart Contract
+  const [showDetailedForensic, setShowDetailedForensic] = useState<boolean>(false);
 
   // Verification Results
   const [verificationResult, setVerificationResult] = useState<{
     status: "APPROVED" | "AUTO_FROZEN_OVER_BUDGET" | "AUTO_FROZEN_TAMPERED";
+    forensicStatus: ForensicVerdictStatus;
+    forensicBadge: string;
+    forensicSummary: string;
     tenderId: number;
     trancheIndex: number;
     invoicedAmountInr: number;
@@ -102,6 +112,7 @@ export function OcrWorkVerificationPanel() {
     ocrExtractedText: string;
     pHash: string;
     elaScore: number;
+    elaHeatmapBase64?: string | null;
     workProofHash: string;
     txHash: string;
     donorsAlerted: number;
@@ -147,6 +158,7 @@ export function OcrWorkVerificationPanel() {
   const handleExecuteVerification = async () => {
     setIsProcessing(true);
     setVerificationResult(null);
+    setShowDetailedForensic(false);
 
     // Determine demanded amount based on scenario
     let demandInr = 120000; // CLEAN
@@ -181,8 +193,8 @@ export function OcrWorkVerificationPanel() {
     setActiveStage(3);
     await new Promise((r) => setTimeout(r, 600));
 
-    const elaScore = isForged ? 84.6 : 4.2;
-    const pHash = isForged ? "f8c39a11b4e27005 (Hamming dist: 2 - Clone)" : "f8c39a11b4e27001 (Uniform Novel)";
+    const elaScoreDefault = isForged ? 84.6 : 4.2;
+    const pHash = isForged ? "f8c39a11b4e27005" : "f8c39a11b4e27001";
 
     // Step 4: Tranche Cap & Variance Comparison
     setActiveStage(4);
@@ -190,47 +202,83 @@ export function OcrWorkVerificationPanel() {
 
     const varianceInr = demandInr - trancheCapInr;
     const variancePct = Number(((varianceInr / trancheCapInr) * 100).toFixed(1));
-    const isOverBudget = demandInr > trancheCapInr;
 
-    // Call backend API (with graceful local EVM fallback)
+    // Call backend API (supporting uploaded image bytes or structured JSON)
     let proofData: any = null;
     try {
-      const res = await verifierFetch<any>("/api/verify-tranche-proof", {
-        method: "POST",
-        body: JSON.stringify({
-          tenderId: targetTender.tenderId,
-          trancheIndex: selectedTrancheIdx,
-          vendorName: ocrVendor,
-          invoiceNo,
-          invoicedAmountInr: demandInr,
-          trancheCapInr,
-          category: "Water Infrastructure",
-          isForged,
-        }),
-      });
-      if (res.ok && res.data) {
-        proofData = res.data;
+      let res;
+      if (scenarioMode === "CUSTOM" && customFile) {
+        const fd = new FormData();
+        fd.append("tenderId", String(targetTender.tenderId));
+        fd.append("trancheIndex", String(selectedTrancheIdx));
+        fd.append("vendorName", ocrVendor);
+        fd.append("invoiceNo", invoiceNo);
+        fd.append("invoicedAmountInr", String(demandInr));
+        fd.append("trancheCapInr", String(trancheCapInr));
+        fd.append("category", "Water Infrastructure");
+        fd.append("isForged", String(isForged));
+        fd.append("file", customFile);
+        res = await verifierFetch<any>("/api/verify-tranche-proof", {
+          method: "POST",
+          body: fd,
+        });
+      } else {
+        res = await verifierFetch<any>("/api/verify-tranche-proof", {
+          method: "POST",
+          body: JSON.stringify({
+            tenderId: targetTender.tenderId,
+            trancheIndex: selectedTrancheIdx,
+            vendorName: ocrVendor,
+            invoiceNo,
+            invoicedAmountInr: demandInr,
+            trancheCapInr,
+            category: "Water Infrastructure",
+            isForged,
+          }),
+        });
+      }
+      if (res.data) {
+        proofData = (res.data as any).detail || res.data;
       }
     } catch (err) {
       console.warn("Backend verifier proof API fallback:", err);
     }
 
+    const resolvedElaScore =
+      typeof proofData?.elaScore === "number" ? proofData.elaScore : elaScoreDefault;
+    const backendTampered = Boolean(proofData?.isTampered) || isForged || resolvedElaScore > 15.0;
+    const backendDuplicate = Boolean(proofData?.duplicate);
+    const isOverBudget = demandInr > trancheCapInr || proofData?.verdict === "OVER_BUDGET_CIRCUIT_BREAKER";
+
     const workProofHash =
       proofData?.workProofHash ||
       "0x" + Array.from({ length: 64 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
 
+    const resolvedVerdict = resolveForensicVerdictState({
+      forensicStatus: proofData?.forensicStatus,
+      verdict: proofData?.verdict,
+      elaScore: resolvedElaScore,
+      isTampered: backendTampered,
+      isOverBudget,
+      isDuplicate: backendDuplicate,
+      invoiceNo,
+      amountInr: demandInr,
+      capInr: trancheCapInr,
+    });
+    const authoritativeBadge = proofData?.forensicBadge || resolvedVerdict.badgeText;
+    const authoritativeSummary = proofData?.forensicSummary || resolvedVerdict.defaultSummary;
+
     // Execute Smart Contract Circuit Breaker or Release
     if (isOverBudget) {
-      // 1. SMART CONTRACT HALTS DISBURSEMENT & AUTO-FREEZES
-      const demandLakhs = (demandInr / 100000).toFixed(0);
-      const capLakhs = (trancheCapInr / 100000).toFixed(0);
-      const freezeReasonMsg = `🚨 Auto-Freeze Triggered! Demand of ₹${demandLakhs}L exceeds tranche cap of ₹${capLakhs}L. Funds locked on-chain. Donors notified via secure alert.`;
-
+      const freezeReasonMsg = authoritativeSummary;
       await emergencyFreezeContract(freezeReasonMsg);
       ledger.freezeEscrow(freezeReasonMsg);
 
       setVerificationResult({
         status: "AUTO_FROZEN_OVER_BUDGET",
+        forensicStatus: resolvedVerdict.status,
+        forensicBadge: authoritativeBadge,
+        forensicSummary: authoritativeSummary,
         tenderId: targetTender.tenderId,
         trancheIndex: selectedTrancheIdx,
         invoicedAmountInr: demandInr,
@@ -241,23 +289,26 @@ export function OcrWorkVerificationPanel() {
         ocrExtractedVendor: ocrVendor,
         ocrExtractedInvoiceNo: invoiceNo,
         ocrExtractedTaxId: ocrTaxId,
-        ocrExtractedText: `${ocrDesc} • Extracted ₹${formatInr(demandInr, false)}`,
+        ocrExtractedText: `${ocrDesc} • Extracted ${formatInr(demandInr)}`,
         pHash,
-        elaScore,
+        elaScore: resolvedElaScore,
+        elaHeatmapBase64: proofData?.elaHeatmapBase64 || null,
         workProofHash,
         txHash: "0xdead0099" + Array.from({ length: 56 }, () => Math.floor(Math.random() * 16).toString(16)).join(""),
         donorsAlerted: 142,
         timestamp: new Date().toLocaleTimeString(),
-        summary: `OCR detected invoice demand of ${formatInr(demandInr)} which exceeds the authorized Tranche Cap of ${formatInr(trancheCapInr)} by ${formatInr(varianceInr)} (+${variancePct}%). PurposeBoundEscrow.sol Autonomous Circuit Breaker tripped. All vault disbursements across all tenders auto-frozen. Payout: ₹0.00 INR.`,
+        summary: authoritativeSummary,
       });
-    } else if (isForged) {
-      // 2. FORGERY DETECTED AUTO-FREEZE
-      const freezeReasonMsg = "Autonomous Circuit Breaker: ELA anomaly score 84.6% (>15% threshold) detected on invoice digits (+₹3,00,000 padded forgery).";
+    } else if (backendTampered || backendDuplicate) {
+      const freezeReasonMsg = authoritativeSummary;
       await emergencyFreezeContract(freezeReasonMsg);
       ledger.freezeEscrow(freezeReasonMsg);
 
       setVerificationResult({
         status: "AUTO_FROZEN_TAMPERED",
+        forensicStatus: resolvedVerdict.status,
+        forensicBadge: authoritativeBadge,
+        forensicSummary: authoritativeSummary,
         tenderId: targetTender.tenderId,
         trancheIndex: selectedTrancheIdx,
         invoicedAmountInr: demandInr,
@@ -268,17 +319,17 @@ export function OcrWorkVerificationPanel() {
         ocrExtractedVendor: ocrVendor,
         ocrExtractedInvoiceNo: invoiceNo,
         ocrExtractedTaxId: ocrTaxId,
-        ocrExtractedText: `${ocrDesc} • High-frequency resaving anomaly on digits`,
+        ocrExtractedText: `${ocrDesc} • Flagged during verification`,
         pHash,
-        elaScore,
+        elaScore: resolvedElaScore,
+        elaHeatmapBase64: proofData?.elaHeatmapBase64 || null,
         workProofHash,
         txHash: "0xdead0033" + Array.from({ length: 56 }, () => Math.floor(Math.random() * 16).toString(16)).join(""),
         donorsAlerted: 142,
         timestamp: new Date().toLocaleTimeString(),
-        summary: `High-frequency pixel resaving detected on invoice total block (+₹3,00,000 forgery). PurposeBoundEscrow.sol Autonomous Circuit Breaker tripped. All vault disbursements across all tenders auto-frozen. Payout: ₹0.00 INR.`,
+        summary: authoritativeSummary,
       });
     } else {
-      // 3. GENUINE & WITHIN CAP: VERIFY AND RELEASE
       const payoutEth = inrToEth(demandInr);
       const onChainResult = await verifyAndReleaseTrancheOnChain({
         tenderId: targetTender.tenderId,
@@ -292,6 +343,9 @@ export function OcrWorkVerificationPanel() {
 
       setVerificationResult({
         status: "APPROVED",
+        forensicStatus: resolvedVerdict.status,
+        forensicBadge: authoritativeBadge,
+        forensicSummary: authoritativeSummary,
         tenderId: targetTender.tenderId,
         trancheIndex: selectedTrancheIdx,
         invoicedAmountInr: demandInr,
@@ -302,14 +356,15 @@ export function OcrWorkVerificationPanel() {
         ocrExtractedVendor: ocrVendor,
         ocrExtractedInvoiceNo: invoiceNo,
         ocrExtractedTaxId: ocrTaxId,
-        ocrExtractedText: `${ocrDesc} • Extracted ₹${formatInr(demandInr, false)} (Verified within Cap)`,
+        ocrExtractedText: `${ocrDesc} • Verified ${formatInr(demandInr)}`,
         pHash,
-        elaScore,
+        elaScore: resolvedElaScore,
+        elaHeatmapBase64: proofData?.elaHeatmapBase64 || null,
         workProofHash,
         txHash: onChainResult.txHash,
         donorsAlerted: 0,
         timestamp: new Date().toLocaleTimeString(),
-        summary: `Smart contract approved ₹${formatInr(demandInr, false)} release. Demand is within authorized Tranche Cap of ${formatInr(trancheCapInr)}. Funds transferred directly to locked vendor (${vendorInfo.name} • ${vendorInfo.settlementId}). Zero direct NGO withdrawal.`,
+        summary: authoritativeSummary,
       });
     }
 
@@ -345,6 +400,9 @@ export function OcrWorkVerificationPanel() {
 
       setVerificationResult({
         status: "APPROVED",
+        forensicStatus: "VERIFIED",
+        forensicBadge: "VERIFIED · CLEAN",
+        forensicSummary: `Corrected invoice INV-2026-REVISED-01 (${formatInr(correctedAmountInr)}) matches the milestone limit and shows no signs of editing.`,
         tenderId: targetTender.tenderId,
         trancheIndex: selectedTrancheIdx,
         invoicedAmountInr: correctedAmountInr,
@@ -355,14 +413,15 @@ export function OcrWorkVerificationPanel() {
         ocrExtractedVendor: vendorInfo.name,
         ocrExtractedInvoiceNo: "INV-2026-REVISED-01 (CORRECTED)",
         ocrExtractedTaxId: "GSTIN-27WATER9988Z",
-        ocrExtractedText: `Revised Line Items • Clerical Amount Corrected to ₹${formatInr(correctedAmountInr, false)} (Within Cap)`,
-        pHash: "f8c39a11b4e27001 (Clean Revised Scan)",
+        ocrExtractedText: `Revised Line Items • Corrected Amount ${formatInr(correctedAmountInr)}`,
+        pHash: "f8c39a11b4e27001",
         elaScore: 3.8,
+        elaHeatmapBase64: null,
         workProofHash: res.correctedProofHash || correctedProofHash,
         txHash: res.txHash,
         donorsAlerted: 0,
         timestamp: new Date().toLocaleTimeString(),
-        summary: `Clerical mistake resolved via resolveAndUnfreezeTranche workflow. Corrected invoice (${formatInr(correctedAmountInr)}) within cap verified by FastAPI and released to winning vendor (${vendorInfo.name}) with SHA-256 / bytes32 proof hash formatted for PurposeBoundEscrow.sol.`,
+        summary: `Corrected invoice INV-2026-REVISED-01 (${formatInr(correctedAmountInr)}) matches the milestone limit and shows no signs of editing.`,
       });
     } catch (err) {
       console.error("Failed to resolve and unfreeze tranche:", err);
@@ -615,19 +674,19 @@ export function OcrWorkVerificationPanel() {
             </span>
           </div>
 
-          {/* Stage 3: pHash & ELA Tampering Check */}
+          {/* Stage 3: Image Integrity Check */}
           <div className={`p-3 rounded-xl border-2 border-black flex flex-col gap-1 transition-all ${
             activeStage === 3 ? "bg-primary shadow-brutal animate-pulse" : "bg-white shadow-brutal-xs"
           }`}>
             <div className="flex items-center justify-between font-bold">
-              <span>3. PHASH &amp; ELA AUDIT</span>
+              <span>3. IMAGE INTEGRITY</span>
               {activeStage > 3 ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <span className="opacity-40">STAGE 3</span>}
             </div>
             <div className="font-heading font-black text-xs uppercase text-black">
-              Tamper &amp; Clone Scan
+              Tamper &amp; Clone Check
             </div>
             <span className="text-[9px] text-black/70 leading-tight">
-              High-frequency pixel resaving analysis to detect doctored amount digits.
+              Checks whether the uploaded bill or photo was edited or reused elsewhere.
             </span>
           </div>
 
@@ -668,225 +727,96 @@ export function OcrWorkVerificationPanel() {
         </button>
       </div>
 
-      {/* ── STEP 4: FLASHING RED AUTO-FREEZE ALERT BANNER (OR APPROVED RESULT) ──── */}
+      {/* ── STEP 4: PLAIN-ENGLISH VERDICT CARD + DEDICATED FORENSIC SCAN VIEW ── */}
       {verificationResult && (
         <div className="flex flex-col gap-4 animate-in fade-in slide-in-from-top-2 duration-300">
-          
-          {/* FLASHING RED BANNER ON OVER-BUDGET DEMAND */}
-          {verificationResult.status === "AUTO_FROZEN_OVER_BUDGET" && (
-            <div className="p-5 rounded-2xl border-4 border-brutal-red bg-red-50 text-red-950 flex flex-col gap-4 shadow-brutal">
-              
-              {/* Flashing Alert Header */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b-2 border-brutal-red/30">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-brutal-red text-white flex items-center justify-center font-black animate-pulse shadow-brutal-sm">
-                    <ShieldAlert className="w-6 h-6 text-white" />
+          {showDetailedForensic ? (
+            <ForensicDocumentAuditor
+              receipt={{
+                receiptId: `REC-${verificationResult.tenderId}-${verificationResult.trancheIndex}`,
+                vendorName: verificationResult.ocrExtractedVendor,
+                vendorTaxId: verificationResult.ocrExtractedTaxId,
+                invoiceNumber: verificationResult.ocrExtractedInvoiceNo,
+                invoiceDate: new Date().toISOString().slice(0, 10),
+                totalAmount: formatInr(verificationResult.invoicedAmountInr),
+                detectedCategory: "Water Infrastructure",
+                expectedCategory: "Water Infrastructure",
+                categoryMatch: true,
+                sha256Hash: verificationResult.sha256Hash,
+                perceptualHash: verificationResult.pHash,
+                semanticNullifier: verificationResult.workProofHash,
+                isDuplicateNullifier: false,
+                isPerceptualClone: verificationResult.forensicStatus === "TAMPERED",
+                hammingDistance: verificationResult.forensicStatus === "TAMPERED" ? 2 : 0,
+                elaAnomalyScore: verificationResult.elaScore,
+                elaHeatmapBase64: verificationResult.elaHeatmapBase64 || null,
+                merkleRoot: verificationResult.workProofHash,
+                verdict: verificationResult.status,
+                failureReason:
+                  verificationResult.forensicStatus === "VERIFIED"
+                    ? null
+                    : verificationResult.forensicSummary,
+              }}
+              activeScenario={
+                verificationResult.forensicStatus === "VERIFIED"
+                  ? "VALID_MILESTONE"
+                  : "ADVERSARIAL_FORGERY"
+              }
+              onBack={() => setShowDetailedForensic(false)}
+              backLabel="← Back to Verdict Summary"
+            />
+          ) : (
+            <ForensicVerdictCard
+              status={verificationResult.forensicStatus}
+              badgeText={verificationResult.forensicBadge}
+              summary={verificationResult.forensicSummary}
+              invoiceNo={verificationResult.ocrExtractedInvoiceNo}
+              vendorName={verificationResult.ocrExtractedVendor}
+              amountInr={verificationResult.invoicedAmountInr}
+              capInr={verificationResult.trancheCapInr}
+              onInspectScan={() => setShowDetailedForensic(true)}
+              inspectButtonLabel="Inspect Forensic Scan →"
+              extraActions={
+                verificationResult.status === "APPROVED" ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <CompactHashCopyPill hash={verificationResult.workProofHash} label="PROOF" />
+                    <a
+                      href={`https://amoy.polygonscan.com/tx/${verificationResult.txHash}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-black underline hover:text-emerald-700"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Tx Proof ↗</span>
+                    </a>
                   </div>
-                  <div>
-                    <div className="font-heading font-black text-base uppercase text-brutal-red tracking-tight flex items-center gap-2">
-                      <span>🚨 AUTO-FROZE: OVER-BUDGET DEMAND DETECTED</span>
-                      <span className="w-2.5 h-2.5 rounded-full bg-brutal-red animate-ping" />
-                    </div>
-                    <div className="text-[10px] text-red-900 font-bold uppercase">
-                      PurposeBoundEscrow.sol Autonomous Circuit Breaker Tripped at {verificationResult.timestamp}
-                    </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleUnfreezeVault}
+                      className="btn-brutal bg-white hover:bg-sage text-black font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase cursor-pointer shadow-brutal-xs"
+                    >
+                      RESET VAULT
+                    </button>
+                    {verificationResult.status === "AUTO_FROZEN_OVER_BUDGET" && (
+                      <button
+                        type="button"
+                        disabled={isResolvingMistake}
+                        onClick={handleResolveMistake}
+                        className="btn-brutal bg-amber-300 hover:bg-amber-200 text-black font-heading font-black text-xs px-3 py-1.5 rounded-lg border-2 border-black uppercase cursor-pointer shadow-brutal-xs inline-flex items-center gap-1.5"
+                      >
+                        <Unlock className="w-3.5 h-3.5 text-black" />
+                        <span>
+                          {isResolvingMistake ? "RESOLVING..." : "SUBMIT REVISED BILL WITHIN CAP"}
+                        </span>
+                      </button>
+                    )}
                   </div>
-                </div>
-
-                <span className="bg-brutal-red text-white text-[10px] font-black px-3 py-1 rounded-lg uppercase tracking-wider animate-pulse">
-                  HALTED ON-CHAIN
-                </span>
-              </div>
-
-              {/* Exact Prompt Alert Notification Banner Text */}
-              <div className="p-3.5 rounded-xl bg-brutal-red text-white font-mono text-xs font-bold leading-relaxed border-2 border-black shadow-brutal-sm">
-                🚨 Auto-Freeze Triggered! Demand of ₹{(verificationResult.invoicedAmountInr / 100000).toFixed(0)}L exceeds tranche cap of ₹{(verificationResult.trancheCapInr / 100000).toFixed(0)}L. Funds locked on-chain. Donors notified via secure alert.
-              </div>
-
-              {/* Discrepancy & Variance Comparison Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px] bg-white p-3.5 rounded-xl border-2 border-black">
-                <div>
-                  <span className="text-black/60 font-bold uppercase text-[9px] block">OCR Invoiced Demand:</span>
-                  <div className="font-heading font-black text-base text-brutal-red">
-                    {formatInr(verificationResult.invoicedAmountInr)}
-                  </div>
-                  <div className="text-[9px] text-black/60 font-mono truncate">{verificationResult.ocrExtractedInvoiceNo}</div>
-                </div>
-
-                <div>
-                  <span className="text-black/60 font-bold uppercase text-[9px] block">Authorized Tranche Cap:</span>
-                  <div className="font-heading font-black text-base text-black">
-                    {formatInr(verificationResult.trancheCapInr)}
-                  </div>
-                  <div className="text-[9px] text-black/60 font-mono">Tender #{verificationResult.tenderId} • Tranche #{verificationResult.trancheIndex}</div>
-                </div>
-
-                <div>
-                  <span className="text-black/60 font-bold uppercase text-[9px] block">Budget Variance (Excess):</span>
-                  <div className="font-heading font-black text-base text-red-700 bg-red-100 px-2 py-0.5 rounded w-fit border border-red-400">
-                    +{formatInr(verificationResult.varianceInr)} (+{verificationResult.variancePct}%)
-                  </div>
-                  <div className="text-[9px] text-red-800 font-bold pt-0.5">Disbursement Blocked (₹0 Sent)</div>
-                </div>
-              </div>
-
-              {/* Donor Notification Broadcast Status Card */}
-              <div className="p-3.5 rounded-xl bg-white border-2 border-black flex flex-col gap-2">
-                <div className="flex items-center justify-between text-[11px] font-bold">
-                  <span className="flex items-center gap-1.5 text-black">
-                    <BellRing className="w-4 h-4 text-brutal-red" />
-                    <span className="uppercase">Donor Alert Dispatch Log:</span>
-                  </span>
-                  <span className="bg-sage text-black font-mono text-[9px] px-2 py-0.5 rounded border border-black font-black">
-                    142 RECIPIENTS REACHED
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10px]">
-                  <div className="bg-gray-50 p-2 rounded border border-black/20">
-                    <span className="text-black/60 font-bold uppercase block">SMS / WhatsApp Gateway:</span>
-                    <span className="font-bold text-emerald-800">✓ 142/142 Dispatched</span>
-                  </div>
-                  <div className="bg-gray-50 p-2 rounded border border-black/20">
-                    <span className="text-black/60 font-bold uppercase block">Watchtower Oracle:</span>
-                    <span className="font-bold text-emerald-800">✓ Event Emitted (Amoy)</span>
-                  </div>
-                  <div className="bg-gray-50 p-2 rounded border border-black/20">
-                    <span className="text-black/60 font-bold uppercase block">Escrow Contract Lock:</span>
-                    <span className="font-mono text-black font-bold">0x3Af1...56E1 (FROZEN)</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Actions: Unfreeze & Resolve Clerical Mistake */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                <span className="text-xs font-bold text-red-900">
-                  Capital remains 100% safe in smart contract escrow. Zero advance leakage permitted.
-                </span>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleUnfreezeVault}
-                    className="btn-brutal bg-white hover:bg-sage text-black font-heading font-black text-xs px-4 py-2 rounded-lg border-2 border-black uppercase cursor-pointer shadow-brutal-xs"
-                  >
-                    RESET ESCROW VAULT
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isResolvingMistake}
-                    onClick={handleResolveMistake}
-                    className="btn-brutal bg-amber-400 hover:bg-amber-300 text-black font-heading font-black text-xs px-4 py-2 rounded-lg border-2 border-black uppercase cursor-pointer shadow-brutal flex items-center gap-1.5"
-                  >
-                    <Unlock className="w-4 h-4 text-black" />
-                    <span>
-                      {isResolvingMistake
-                        ? "RESOLVING ON-CHAIN..."
-                        : "🔧 RESOLVE CLERICAL MISTAKE & UNFREEZE (SUBMIT REVISED INVOICE WITHIN CAP)"}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-            </div>
+                )
+              }
+            />
           )}
-
-          {/* APPROVED WORK-VERIFICATION RELEASE CARD */}
-          {verificationResult.status === "APPROVED" && (
-            <div className="p-5 rounded-2xl border-2 border-emerald-600 bg-emerald-50 text-emerald-950 flex flex-col gap-3.5 shadow-brutal">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-emerald-600/30">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500 text-black flex items-center justify-center font-black shadow-brutal-sm">
-                    <CheckCircle2 className="w-6 h-6 text-black" />
-                  </div>
-                  <div>
-                    <div className="font-heading font-black text-base uppercase text-emerald-950">
-                      WORK VERIFIED &amp; APPROVED FOR ON-CHAIN DISBURSEMENT
-                    </div>
-                    <div className="text-[10px] text-emerald-800 font-bold uppercase">
-                      Tender #{verificationResult.tenderId} • Tranche #{verificationResult.trancheIndex} Cap Verified at {verificationResult.timestamp}
-                    </div>
-                  </div>
-                </div>
-
-                <span className="bg-emerald-300 text-black font-black text-[10px] px-2.5 py-1 rounded border border-black uppercase">
-                  SETTLED TO VENDOR
-                </span>
-              </div>
-
-              <p className="font-bold text-xs leading-relaxed">
-                {verificationResult.summary}
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-white p-3 rounded-xl border border-emerald-600/40 text-[11px]">
-                <div>
-                  <span className="text-black/60 font-bold uppercase text-[9px] block">Verified Invoiced Amount:</span>
-                  <div className="font-heading font-black text-sm text-black">
-                    {formatInr(verificationResult.invoicedAmountInr)}
-                  </div>
-                  <div className="text-[9px] text-emerald-700 font-bold">Within {formatInr(verificationResult.trancheCapInr)} Cap</div>
-                </div>
-
-                <div>
-                  <span className="text-black/60 font-bold uppercase text-[9px] block">Locked Vendor Bank Settlement:</span>
-                  <div className="font-bold text-black font-mono truncate">
-                    {vendorInfo.settlementId}
-                  </div>
-                  <div className="text-[9px] text-black/60 truncate">{vendorInfo.name}</div>
-                </div>
-
-                <div>
-                  <span className="text-black/60 font-bold uppercase text-[9px] block">ELA &amp; pHash Verification:</span>
-                  <div className="font-bold text-emerald-800">
-                    {verificationResult.elaScore}% Anomaly (CLEAN)
-                  </div>
-                  <div className="text-[9px] text-black/60 truncate">{verificationResult.pHash}</div>
-                </div>
-
-                <div className="sm:col-span-3 pt-2 border-t border-black/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-black/60 font-bold uppercase text-[9px] block">
-                      Permanent On-Chain Bytes32 Proof Hash:
-                    </span>
-                    <CompactHashCopyPill hash={verificationResult.workProofHash} label="PROOF HASH" />
-                  </div>
-
-                  <a
-                    href={`https://amoy.polygonscan.com/tx/${verificationResult.txHash}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-black underline hover:text-emerald-700 shrink-0"
-                  >
-                    <ExternalLink className="w-3 h-3" />
-                    <span>Polygonscan Tx Proof ↗</span>
-                  </a>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAMPERED FORGERY CARD */}
-          {verificationResult.status === "AUTO_FROZEN_TAMPERED" && (
-            <div className="p-5 rounded-2xl border-4 border-brutal-red bg-red-50 text-red-950 flex flex-col gap-3.5 shadow-brutal">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-brutal-red text-white flex items-center justify-center font-black animate-pulse">
-                  !
-                </div>
-                <div>
-                  <div className="font-heading font-black text-base uppercase text-brutal-red">
-                    🚨 AUTO-FROZE: FORGED / TAMPERED INVOICE DETECTED
-                  </div>
-                  <div className="text-[10px] text-red-900 font-bold uppercase">
-                    High Pixel Compression Anomaly (84.6% &gt; 15%) Detected on Amount Block
-                  </div>
-                </div>
-              </div>
-
-              <p className="font-bold text-xs leading-relaxed">
-                {verificationResult.summary}
-              </p>
-            </div>
-          )}
-
         </div>
       )}
 

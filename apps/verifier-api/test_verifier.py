@@ -161,7 +161,11 @@ def test_duplicate_invoice_and_hash_mismatch_gates():
         },
     )
     assert valid_proof.status_code == 200
-    proof_hash = valid_proof.json()["workProofHash"]
+    valid_body = valid_proof.json()
+    proof_hash = valid_body["workProofHash"]
+    assert valid_body["forensicStatus"] == "VERIFIED"
+    assert valid_body["forensicBadge"] == "VERIFIED · CLEAN"
+    assert "₹" in valid_body["forensicSummary"]
 
     # 2b. Same tender + same tranche re-submission is accepted idempotently (200 OK, no duplicate fault)
     same_tranche_resubmit = client.post(
@@ -180,6 +184,7 @@ def test_duplicate_invoice_and_hash_mismatch_gates():
     assert same_body["verified"] is True
     assert same_body["idempotentSameTranche"] is True
     assert same_body["duplicate"] is False
+    assert same_body["forensicStatus"] == "VERIFIED"
 
     # 3. Cross-tranche / cross-tender duplicate invoice submission rejected with HTTP 409
     dup_proof = client.post(
@@ -195,6 +200,8 @@ def test_duplicate_invoice_and_hash_mismatch_gates():
     )
     assert dup_proof.status_code == 409
     assert "Tender #1" in str(dup_proof.json()["detail"])
+    assert dup_proof.json()["detail"]["forensicStatus"] == "TAMPERED"
+    assert "₹" in dup_proof.json()["detail"]["forensicSummary"]
 
     # 4. Donor release without workProofHash rejected (HTTP 400)
     no_hash_release = client.post(

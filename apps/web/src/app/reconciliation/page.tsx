@@ -9,6 +9,7 @@ import { TENDER_VENDOR_ENTITIES } from "@/lib/contracts/escrowAbi";
 import { formatInr, ethToInr } from "@/lib/currency";
 import { verifierFetch } from "@/lib/api-sync";
 import { ForensicDocumentAuditor } from "@/components/ForensicDocumentAuditor";
+import { ForensicVerdictCard, resolveForensicVerdictState } from "@/components/ForensicVerdictCard";
 import {
   Scale,
   FileText,
@@ -200,6 +201,7 @@ function ReconciliationContent() {
 
   // Forensic Document Verification & Deep Inspection State
   const [selectedReceiptIndex, setSelectedReceiptIndex] = useState<number>(0);
+  const [showForensicScanner, setShowForensicScanner] = useState<boolean>(false);
 
   // Baseline verified & flagged forensic receipts for inspection
   const FORENSIC_RECEIPTS = [
@@ -210,6 +212,7 @@ function ReconciliationContent() {
       invoiceNumber: "INV-2026-9001",
       invoiceDate: "2026-10-25",
       totalAmount: "₹1,20,000 INR",
+      amountInr: 120000,
       detectedCategory: "Water Infrastructure (Submersible Pumps & PVC)",
       expectedCategory: "Water Infrastructure",
       categoryMatch: true,
@@ -220,10 +223,14 @@ function ReconciliationContent() {
       duplicatePoolSource: null,
       isPerceptualClone: false,
       hammingDistance: 0,
-      elaAnomalyScore: 12.4,
+      elaAnomalyScore: 4.2,
       elaHeatmapBase64: null,
       merkleRoot: "0x856c30affcf0560c9a992bfbeb4f8691fd1cc00cc943390101fddcd734135370",
       verdict: "VALID_PROOF",
+      forensicStatus: "VERIFIED" as const,
+      forensicBadge: "VERIFIED · CLEAN",
+      forensicSummary:
+        "Invoice INV-2026-9001 (₹1,20,000) matches the Water Infrastructure milestone and shows no signs of editing.",
       failureReason: null,
     },
     {
@@ -232,7 +239,8 @@ function ReconciliationContent() {
       vendorTaxId: "GSTIN-27WATER9988Z",
       invoiceNumber: "INV-2026-9001-ALT",
       invoiceDate: "2026-10-25",
-      totalAmount: "₹4,20,000 (Padded from ₹1,20,000)",
+      totalAmount: "₹4,20,000 INR (Padded from ₹1,20,000 INR)",
+      amountInr: 420000,
       detectedCategory: "Water Infrastructure",
       expectedCategory: "Water Infrastructure",
       categoryMatch: true,
@@ -247,11 +255,22 @@ function ReconciliationContent() {
       elaHeatmapBase64: null,
       merkleRoot: "0x856c30affcf0560c9a992bfbeb4f8691fd1cc00cc943390101fddcd734135370",
       verdict: "ELA_ANOMALY_DETECTED",
-      failureReason: "High-frequency pixel resaving detected on invoice total digit block (+₹3,00,000 forgery).",
+      forensicStatus: "TAMPERED" as const,
+      forensicBadge: "TAMPERED · FROZEN",
+      forensicSummary:
+        "Possible editing was detected on the ₹4,20,000 total of invoice INV-2026-9001-ALT, so escrow payout is automatically frozen.",
+      failureReason: "Possible editing detected on the invoice total (+₹3,00,000 inflation).",
     },
   ];
 
   const activeReceipt = FORENSIC_RECEIPTS[selectedReceiptIndex];
+  const activeVerdictMeta = resolveForensicVerdictState({
+    forensicStatus: activeReceipt.forensicStatus,
+    verdict: activeReceipt.verdict,
+    elaScore: activeReceipt.elaAnomalyScore,
+    invoiceNo: activeReceipt.invoiceNumber,
+    amountInr: activeReceipt.amountInr,
+  });
 
   // Poll statement freshness
   useEffect(() => {
@@ -460,55 +479,71 @@ function ReconciliationContent() {
         {/* ── TAB 1: INVOICE & RECEIPT FORENSIC VERIFIER ──────────── */}
         {workspaceTab === "FORENSICS" && (
           <div className="flex flex-col gap-6">
-            
-            {/* Automated OCR & Work-Verification Pipeline with Over-Budget Auto-Freeze */}
-            <OcrWorkVerificationPanel />
+            {showForensicScanner ? (
+              <ForensicDocumentAuditor
+                receipt={activeReceipt}
+                activeScenario={selectedReceiptIndex === 0 ? "VALID_MILESTONE" : "ADVERSARIAL_FORGERY"}
+                onBack={() => setShowForensicScanner(false)}
+                backLabel="← Back to Audit Summary"
+              />
+            ) : (
+              <>
+                {/* Automated OCR & Work-Verification Pipeline */}
+                <OcrWorkVerificationPanel />
 
-            {/* Deep Pixel Inspection & ELA Wipe Comparison */}
-            <div className="flex items-center justify-between flex-wrap gap-3 bg-white border-2 border-black rounded-xl p-4 shadow-brutal-sm mt-4">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-bold text-black/70">Select Audited Invoice:</span>
-                <button
-                  onClick={() => setSelectedReceiptIndex(0)}
-                  className={`btn-brutal text-xs font-heading font-black px-3 py-1.5 rounded-lg uppercase tracking-tight flex items-center gap-1.5 ${
-                    selectedReceiptIndex === 0 ? "bg-charcoal text-white" : "bg-white text-black hover:bg-sage"
-                  }`}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>1. CLEAN INVOICE (PASS)</span>
-                </button>
+                {/* Audited Sample Selector + Plain-English Verdict Summary Card */}
+                <div className="flex items-center justify-between flex-wrap gap-3 bg-white border-2 border-black rounded-xl p-4 shadow-brutal-sm mt-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono text-xs font-bold text-black/70">Sample Audited Invoices:</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedReceiptIndex(0)}
+                      className={`btn-brutal text-xs font-heading font-black px-3 py-1.5 rounded-lg uppercase tracking-tight flex items-center gap-1.5 cursor-pointer ${
+                        selectedReceiptIndex === 0 ? "bg-charcoal text-white" : "bg-white text-black hover:bg-sage"
+                      }`}
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>1. CLEAN INVOICE (PASS)</span>
+                    </button>
 
-                <button
-                  onClick={() => setSelectedReceiptIndex(1)}
-                  className={`btn-brutal text-xs font-heading font-black px-3 py-1.5 rounded-lg uppercase tracking-tight flex items-center gap-1.5 ${
-                    selectedReceiptIndex === 1 ? "bg-charcoal text-white" : "bg-white text-black hover:bg-sage"
-                  }`}
-                >
-                  <ShieldAlert className="w-3.5 h-3.5 text-brutal-red" />
-                  <span>2. FORGED AMOUNT INVOICE (FLAGGED)</span>
-                </button>
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedReceiptIndex(1)}
+                      className={`btn-brutal text-xs font-heading font-black px-3 py-1.5 rounded-lg uppercase tracking-tight flex items-center gap-1.5 cursor-pointer ${
+                        selectedReceiptIndex === 1 ? "bg-charcoal text-white" : "bg-white text-black hover:bg-sage"
+                      }`}
+                    >
+                      <ShieldAlert className="w-3.5 h-3.5 text-brutal-red" />
+                      <span>2. ALTERED INVOICE (FROZEN)</span>
+                    </button>
+                  </div>
 
-              <div className="flex flex-wrap items-center gap-3 font-mono text-xs font-bold text-black/70">
-                <span>
-                  Active Hash: <span className="text-black font-black">{activeReceipt.sha256Hash.slice(0, 16)}...</span>
-                </span>
-                <Link
-                  href={`/transactions?hash=${encodeURIComponent(activeReceipt.sha256Hash)}`}
-                  className="btn-brutal px-2.5 py-1 rounded border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
-                >
-                  <span>Verify in Hash Ledger</span>
-                  <ArrowRight className="w-3 h-3" />
-                </Link>
-              </div>
-            </div>
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-xs font-bold text-black/70">
+                    <span>
+                      Active Hash: <span className="text-black font-black">{activeReceipt.sha256Hash.slice(0, 16)}...</span>
+                    </span>
+                    <Link
+                      href={`/transactions?hash=${encodeURIComponent(activeReceipt.sha256Hash)}`}
+                      className="btn-brutal px-2.5 py-1 rounded border-2 border-black bg-primary hover:bg-primary-hover text-black font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
+                    >
+                      <span>Verify in Hash Ledger</span>
+                      <ArrowRight className="w-3 h-3" />
+                    </Link>
+                  </div>
+                </div>
 
-            {/* Interactive Forensic Document Auditor Wipe Comparison */}
-            <ForensicDocumentAuditor
-              receipt={activeReceipt}
-              activeScenario={selectedReceiptIndex === 0 ? "VALID_MILESTONE" : "ADVERSARIAL_FORGERY"}
-            />
-
+                <ForensicVerdictCard
+                  status={activeVerdictMeta.status}
+                  badgeText={activeReceipt.forensicBadge || activeVerdictMeta.badgeText}
+                  summary={activeReceipt.forensicSummary || activeVerdictMeta.defaultSummary}
+                  invoiceNo={activeReceipt.invoiceNumber}
+                  vendorName={activeReceipt.vendorName}
+                  amountInr={activeReceipt.amountInr}
+                  onInspectScan={() => setShowForensicScanner(true)}
+                  inspectButtonLabel="Inspect Forensic Scan →"
+                />
+              </>
+            )}
           </div>
         )}
 

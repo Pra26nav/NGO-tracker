@@ -274,6 +274,73 @@ def compute_real_ela_heatmap(img: Image.Image, quality: int = 85) -> tuple[float
     b64_str = base64.b64encode(out_buf.getvalue()).decode("utf-8")
     return round(anomaly_score, 2), f"data:image/png;base64,{b64_str}"
 
+
+def build_forensic_verdict_summary(
+    *,
+    invoice_no: str,
+    amount_inr: float,
+    tranche_cap_inr: Optional[float] = None,
+    ela_score: float = 4.2,
+    is_tampered: bool = False,
+    is_over_budget: bool = False,
+    is_duplicate: bool = False,
+    duplicate_origin: Optional[str] = None,
+    is_category_mismatch: bool = False,
+    mismatch_category: Optional[str] = None,
+    hash_mismatch: bool = False,
+    same_tranche_reused: bool = False,
+) -> dict:
+    """Computes a clean semantic forensic status and plain-English summary in INR."""
+    formatted_amount = f"₹{amount_inr:,.0f}"
+    if hash_mismatch:
+        return {
+            "forensicStatus": "TAMPERED",
+            "forensicBadge": "TAMPERED · HASH MISMATCH",
+            "forensicSummary": f"The file fingerprint for invoice {invoice_no} ({formatted_amount}) does not match the verified record, so release is blocked.",
+        }
+    if is_duplicate:
+        origin_text = duplicate_origin or "another tranche"
+        return {
+            "forensicStatus": "TAMPERED",
+            "forensicBadge": "BLOCKED · DUPLICATE BILL",
+            "forensicSummary": f"Invoice {invoice_no} ({formatted_amount}) was already used under {origin_text}, so tranche funds are frozen.",
+        }
+    if is_tampered:
+        return {
+            "forensicStatus": "TAMPERED",
+            "forensicBadge": "TAMPERED · FROZEN",
+            "forensicSummary": f"Possible editing was detected on invoice {invoice_no} ({formatted_amount}), so payout is automatically frozen.",
+        }
+    if is_over_budget and tranche_cap_inr is not None:
+        return {
+            "forensicStatus": "TAMPERED",
+            "forensicBadge": "FROZEN · OVER BUDGET",
+            "forensicSummary": f"Claimed amount {formatted_amount} exceeds the ₹{tranche_cap_inr:,.0f} milestone limit, so payout is locked.",
+        }
+    if is_category_mismatch:
+        return {
+            "forensicStatus": "TAMPERED",
+            "forensicBadge": "FROZEN · WRONG CATEGORY",
+            "forensicSummary": f"Expense category '{mismatch_category or 'Unknown'}' does not match this campaign's approved purpose.",
+        }
+    if ela_score >= 8.0:
+        return {
+            "forensicStatus": "REVIEW",
+            "forensicBadge": "REVIEW RECOMMENDED",
+            "forensicSummary": f"Invoice {invoice_no} ({formatted_amount}) passed core checks, though minor image editing should be reviewed.",
+        }
+    if same_tranche_reused:
+        return {
+            "forensicStatus": "VERIFIED",
+            "forensicBadge": "VERIFIED · CLEAN",
+            "forensicSummary": f"Invoice {invoice_no} ({formatted_amount}) is already verified for this tranche with no signs of tampering.",
+        }
+    return {
+        "forensicStatus": "VERIFIED",
+        "forensicBadge": "VERIFIED · CLEAN",
+        "forensicSummary": f"Invoice {invoice_no} ({formatted_amount}) matches the milestone budget and shows no signs of editing.",
+    }
+
 def seed_baseline():
     GLOBAL_NULLIFIER_REGISTRY.clear()
     GLOBAL_NULLIFIER_SCOPE.clear()
@@ -977,6 +1044,20 @@ async def upload_custom_receipt(
         ESCROW_STATE["frozen_reason"] = reason
 
     merkle_root, leaves = build_privacy_merkle_tree(vendor_tax_id, category, f"INR {amount}", "Live_Uploaded_Beneficiary")
+    try:
+        numeric_amount = float(str(amount).replace(",", "").replace("₹", "").strip() or "0")
+    except Exception:
+        numeric_amount = 0.0
+    forensic_meta = build_forensic_verdict_summary(
+        invoice_no=invoice_no,
+        amount_inr=numeric_amount,
+        ela_score=ela_score,
+        is_tampered=is_forged,
+        is_duplicate=is_dup or is_clone,
+        duplicate_origin=dup_source,
+        is_category_mismatch=not cat_match,
+        mismatch_category=category,
+    )
 
     return {
         "scenario": "CUSTOM_UPLOAD",
@@ -987,7 +1068,7 @@ async def upload_custom_receipt(
             "vendorTaxId": vendor_tax_id,
             "invoiceNumber": invoice_no,
             "invoiceDate": "2026-10-25",
-            "totalAmount": f"₹{amount}",
+            "totalAmount": f"₹{numeric_amount:,.0f} INR" if numeric_amount > 0 else f"₹{amount}",
             "detectedCategory": category,
             "expectedCategory": "Water Infrastructure",
             "categoryMatch": cat_match,
@@ -1003,6 +1084,9 @@ async def upload_custom_receipt(
             "merkleRoot": merkle_root,
             "merkleLeaves": leaves,
             "verdict": verdict,
+            "forensicStatus": forensic_meta["forensicStatus"],
+            "forensicBadge": forensic_meta["forensicBadge"],
+            "forensicSummary": forensic_meta["forensicSummary"],
             "escrowFrozen": freeze,
             "failureReason": reason
         }]
@@ -1115,6 +1199,11 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
 
     # Hash mismatch validation if caller supplied an expected hash
     if expected_proof_hash and expected_proof_hash.strip().lower() != work_proof_hash.lower():
+        mismatch_meta = build_forensic_verdict_summary(
+            invoice_no=invoice_no,
+            amount_inr=invoiced_amount_inr,
+            hash_mismatch=True,
+        )
         raise HTTPException(
             status_code=409,
             detail={
@@ -1122,6 +1211,9 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
                 "expectedProofHash": expected_proof_hash,
                 "computedProofHash": work_proof_hash,
                 "verdict": "REJECTED_HASH_MISMATCH",
+                "forensicStatus": mismatch_meta["forensicStatus"],
+                "forensicBadge": mismatch_meta["forensicBadge"],
+                "forensicSummary": mismatch_meta["forensicSummary"],
             },
         )
 
@@ -1156,6 +1248,16 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
         )
         if same_tranche:
             anchored_verdict = (duplicate_record or {}).get("verdict", "APPROVED")
+            same_tranche_tampered = bool((duplicate_record or {}).get("isTampered", is_tampered))
+            same_meta = build_forensic_verdict_summary(
+                invoice_no=invoice_no,
+                amount_inr=invoiced_amount_inr,
+                tranche_cap_inr=tranche_cap_inr,
+                ela_score=ela_score,
+                is_tampered=same_tranche_tampered or anchored_verdict == "TAMPERED_CIRCUIT_BREAKER",
+                is_over_budget=anchored_verdict == "OVER_BUDGET_CIRCUIT_BREAKER",
+                same_tranche_reused=True,
+            )
             return {
                 "success": True,
                 "verified": True,
@@ -1179,6 +1281,9 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
                 "semanticNullifier": nullifier,
                 "merkleRoot": merkle_root,
                 "verdict": anchored_verdict,
+                "forensicStatus": same_meta["forensicStatus"],
+                "forensicBadge": same_meta["forensicBadge"],
+                "forensicSummary": same_meta["forensicSummary"],
                 "failureReason": None,
                 "merkleLeaves": leaves,
             }
@@ -1227,6 +1332,12 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
             "read": False,
             "isRead": False,
         })
+        dup_meta = build_forensic_verdict_summary(
+            invoice_no=invoice_no,
+            amount_inr=invoiced_amount_inr,
+            is_duplicate=True,
+            duplicate_origin=origin_desc,
+        )
         raise HTTPException(
             status_code=409,
             detail={
@@ -1243,6 +1354,9 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
                 "workProofHash": work_proof_hash,
                 "semanticNullifier": nullifier,
                 "verdict": "REJECTED_DUPLICATE",
+                "forensicStatus": dup_meta["forensicStatus"],
+                "forensicBadge": dup_meta["forensicBadge"],
+                "forensicSummary": dup_meta["forensicSummary"],
             },
         )
 
@@ -1254,6 +1368,15 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
     elif is_over_budget:
         verdict = "OVER_BUDGET_CIRCUIT_BREAKER"
         failure_reason = f"Invoiced amount (₹{invoiced_amount_inr:,.0f}) exceeds tranche cap (₹{tranche_cap_inr:,.0f})."
+
+    forensic_meta = build_forensic_verdict_summary(
+        invoice_no=invoice_no,
+        amount_inr=invoiced_amount_inr,
+        tranche_cap_inr=tranche_cap_inr,
+        ela_score=ela_score,
+        is_tampered=is_tampered,
+        is_over_budget=is_over_budget,
+    )
 
     # Persist verified or flagged proof record in backend registry
     await insert_proof_hash({
@@ -1267,6 +1390,9 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
         "semanticNullifier": nullifier,
         "merkleRoot": merkle_root,
         "verdict": verdict,
+        "forensicStatus": forensic_meta["forensicStatus"],
+        "forensicBadge": forensic_meta["forensicBadge"],
+        "forensicSummary": forensic_meta["forensicSummary"],
         "isTampered": is_tampered,
         "submittedBy": ctx.user_id,
     })
@@ -1294,6 +1420,9 @@ async def verify_tranche_proof(request: Request, ctx: AuthContext = Depends(requ
         "semanticNullifier": nullifier,
         "merkleRoot": merkle_root,
         "verdict": verdict,
+        "forensicStatus": forensic_meta["forensicStatus"],
+        "forensicBadge": forensic_meta["forensicBadge"],
+        "forensicSummary": forensic_meta["forensicSummary"],
         "failureReason": failure_reason,
         "canonicalPayload": canonical_payload,
         "anchoredOnChain": not is_tampered and not is_over_budget,

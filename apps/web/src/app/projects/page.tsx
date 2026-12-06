@@ -8,6 +8,13 @@ import { useWeb3 } from "@/context/web3-provider";
 import { useEscrowContract } from "@/lib/contracts/useEscrowContract";
 import { OnChainTender, TENDER_VENDOR_ENTITIES } from "@/lib/contracts/escrowAbi";
 import { formatInr, ethToInr, ethToInrRaw, inrToEth, formatInrLakhs } from "@/lib/currency";
+import { verifierFetch } from "@/lib/api-sync";
+import { ForensicDocumentAuditor } from "@/components/ForensicDocumentAuditor";
+import {
+  ForensicVerdictCard,
+  resolveForensicVerdictState,
+  type ForensicReceiptShape,
+} from "@/components/ForensicVerdictCard";
 import {
   SEMANTIC_BADGE_CLASSES,
   SEMANTIC_SOFT_BADGE_CLASSES,
@@ -706,6 +713,14 @@ function ProjectsPageInner() {
   const [proofUploadErrorMessage, setProofUploadErrorMessage] = useState<string | null>(null);
   const [proofUploadTab, setProofUploadTab] = useState<"UPLOAD" | "PROOFS_LOG">("UPLOAD");
   const [copiedUploadHash, setCopiedUploadHash] = useState<boolean>(false);
+  const [proofUploadFileObj, setProofUploadFileObj] = useState<File | null>(null);
+  const [proofForensicVerdict, setProofForensicVerdict] = useState<{
+    status: "VERIFIED" | "REVIEW" | "TAMPERED";
+    badgeText: string;
+    summary: string;
+    receipt: ForensicReceiptShape;
+  } | null>(null);
+  const [inspectedProofReceipt, setInspectedProofReceipt] = useState<ForensicReceiptShape | null>(null);
 
   // NGO "REPORT" Appeal Application Modal State
   const [reportModalTarget, setReportModalTarget] = useState<{
@@ -769,6 +784,9 @@ function ProjectsPageInner() {
     setIsHashingProofFile(true);
     setProofUploadSuccessMessage(null);
     setProofUploadErrorMessage(null);
+    setProofForensicVerdict(null);
+    setInspectedProofReceipt(null);
+    setProofUploadFileObj(file);
     setProofUploadFileName(file.name);
     setProofUploadFileBytes(file.size);
 
@@ -789,6 +807,9 @@ function ProjectsPageInner() {
     setIsHashingProofFile(true);
     setProofUploadSuccessMessage(null);
     setProofUploadErrorMessage(null);
+    setProofForensicVerdict(null);
+    setInspectedProofReceipt(null);
+    setProofUploadFileObj(null);
     const novelBill = `INV-2026-WD-DRILL-${Math.floor(100 + Math.random() * 900)}`;
     const novelFile = `drilling_progress_borehole_${Date.now().toString().slice(-4)}.jpg`;
     setProofUploadBillRef(novelBill);
@@ -802,6 +823,9 @@ function ProjectsPageInner() {
   const handleLoadDuplicateSample = () => {
     setProofUploadSuccessMessage(null);
     setProofUploadErrorMessage(null);
+    setProofForensicVerdict(null);
+    setInspectedProofReceipt(null);
+    setProofUploadFileObj(null);
     // Pick a previously anchored proof from a DIFFERENT tender or tranche so cross-tranche fraud alert triggers reliably
     const crossTrancheEntry = Object.entries(ledger.usedProofHashes || {}).find(
       ([, meta]) =>
@@ -830,15 +854,60 @@ function ProjectsPageInner() {
     }
   };
 
-  const handleExecuteProofSubmission = (e: React.FormEvent) => {
+  const buildProofReceipt = (params: {
+    id: string;
+    vendorName: string;
+    invoiceNo: string;
+    amountInr: number;
+    sha256Hash: string;
+    elaScore?: number;
+    elaHeatmapBase64?: string | null;
+    verdict?: string;
+    forensicStatus?: "VERIFIED" | "REVIEW" | "TAMPERED";
+    forensicBadge?: string;
+    forensicSummary?: string;
+    isDuplicate?: boolean;
+    category?: string;
+  }): ForensicReceiptShape => ({
+    receiptId: params.id,
+    vendorName: params.vendorName,
+    vendorTaxId: "GSTIN-27WATER9988Z",
+    invoiceNumber: params.invoiceNo,
+    invoiceDate: new Date().toISOString().slice(0, 10),
+    totalAmount: formatInr(params.amountInr),
+    detectedCategory: params.category || activeProjectProgram?.category || "Water Infrastructure",
+    expectedCategory: activeProjectProgram?.category || "Water Infrastructure",
+    categoryMatch: true,
+    sha256Hash: params.sha256Hash,
+    perceptualHash: params.forensicStatus === "TAMPERED" ? "f8c39a11b4e27005" : "f8c39a11b4e27001",
+    semanticNullifier: params.sha256Hash,
+    isDuplicateNullifier: Boolean(params.isDuplicate),
+    isPerceptualClone: params.forensicStatus === "TAMPERED",
+    hammingDistance: params.forensicStatus === "TAMPERED" ? 2 : 0,
+    elaAnomalyScore: params.elaScore ?? (params.forensicStatus === "TAMPERED" ? 38.7 : 4.2),
+    elaHeatmapBase64: params.elaHeatmapBase64 || null,
+    merkleRoot: params.sha256Hash,
+    verdict: params.verdict || "APPROVED",
+    forensicStatus: params.forensicStatus || "VERIFIED",
+    forensicBadge: params.forensicBadge,
+    forensicSummary: params.forensicSummary,
+    failureReason: params.forensicStatus === "TAMPERED" ? params.forensicSummary || null : null,
+  });
+
+  const handleExecuteProofSubmission = async (e: React.FormEvent) => {
     e.preventDefault();
     setProofUploadSuccessMessage(null);
     setProofUploadErrorMessage(null);
+    setProofForensicVerdict(null);
+    setInspectedProofReceipt(null);
 
     const vendor =
       proofUploadVendorName ||
       TENDER_VENDOR_ENTITIES[activeTargetTender.tenderId]?.name ||
       "Vidarbha Certified Infrastructure Vendor";
+
+    const milestoneCaps = [m1Inr, m2Inr, m3Inr, m4Inr];
+    const activeTrancheCapInr = milestoneCaps[proofUploadTrancheId - 1] || m2Inr;
 
     const result = ledger.submitTrancheProof({
       tenderId: activeTargetTender.tenderId,
@@ -853,17 +922,93 @@ function ProjectsPageInner() {
       vendorName: vendor,
     });
 
+    // Query verifier-api for backend-driven plain-English forensic status & summary
+    let backendPayload: any = null;
+    try {
+      const cat = activeProjectProgram?.category || "Water Infrastructure";
+      let apiRes;
+      if (proofUploadFileObj) {
+        const fd = new FormData();
+        fd.append("tenderId", String(activeTargetTender.tenderId));
+        fd.append("trancheId", String(proofUploadTrancheId));
+        fd.append("vendorName", vendor);
+        fd.append("invoiceNo", proofUploadBillRef);
+        fd.append("invoicedAmountInr", String(proofUploadClaimAmountInr));
+        fd.append("trancheCapInr", String(activeTrancheCapInr));
+        fd.append("category", cat);
+        fd.append("file", proofUploadFileObj);
+        apiRes = await verifierFetch<any>("/api/verify-tranche-proof", {
+          method: "POST",
+          body: fd,
+        });
+      } else {
+        apiRes = await verifierFetch<any>("/api/verify-tranche-proof", {
+          method: "POST",
+          body: JSON.stringify({
+            tenderId: activeTargetTender.tenderId,
+            trancheId: proofUploadTrancheId,
+            vendorName: vendor,
+            invoiceNo: proofUploadBillRef,
+            invoicedAmountInr: proofUploadClaimAmountInr,
+            trancheCapInr: activeTrancheCapInr,
+            category: cat,
+          }),
+        });
+      }
+      if (apiRes.data) {
+        backendPayload = (apiRes.data as any).detail || apiRes.data;
+      }
+    } catch {
+      // Graceful fallback when running local-only or before backend auth
+    }
+
+    const isDupOrBlocked = Boolean(result.duplicate) || Boolean(backendPayload?.duplicate);
+    const resolved = resolveForensicVerdictState({
+      forensicStatus: isDupOrBlocked ? "TAMPERED" : backendPayload?.forensicStatus,
+      verdict: backendPayload?.verdict,
+      elaScore: backendPayload?.elaScore,
+      isTampered: Boolean(backendPayload?.isTampered),
+      isOverBudget: proofUploadClaimAmountInr > activeTrancheCapInr,
+      isDuplicate: isDupOrBlocked,
+      invoiceNo: proofUploadBillRef,
+      amountInr: proofUploadClaimAmountInr,
+      capInr: activeTrancheCapInr,
+    });
+
+    const summaryText =
+      (isDupOrBlocked && result.error) ||
+      backendPayload?.forensicSummary ||
+      resolved.defaultSummary;
+    const badgeText = backendPayload?.forensicBadge || resolved.badgeText;
+
+    setProofForensicVerdict({
+      status: resolved.status,
+      badgeText,
+      summary: summaryText,
+      receipt: buildProofReceipt({
+        id: result.record?.id || `PRF-${Date.now()}`,
+        vendorName: vendor,
+        invoiceNo: proofUploadBillRef,
+        amountInr: proofUploadClaimAmountInr,
+        sha256Hash: backendPayload?.workProofHash || result.record?.sha256Hash || proofUploadHash,
+        elaScore: backendPayload?.elaScore,
+        elaHeatmapBase64: backendPayload?.elaHeatmapBase64 || null,
+        verdict: backendPayload?.verdict || (isDupOrBlocked ? "REJECTED_DUPLICATE" : "APPROVED"),
+        forensicStatus: resolved.status,
+        forensicBadge: badgeText,
+        forensicSummary: summaryText,
+        isDuplicate: isDupOrBlocked,
+      }),
+    });
+
     if (result.duplicate) {
-      setProofUploadErrorMessage(result.error || "Blocked: Cross-tranche duplicate proof hash or bill detected.");
+      setProofUploadErrorMessage(summaryText);
     } else if (result.idempotentSameTranche) {
-      setProofUploadSuccessMessage(
-        result.message ||
-          `✓ Already verified under this tranche — no fault (Tender #${activeTargetTender.tenderId}, Tranche #${proofUploadTrancheId}).`
-      );
+      setProofUploadSuccessMessage(summaryText);
+    } else if (resolved.status === "TAMPERED") {
+      setProofUploadErrorMessage(summaryText);
     } else {
-      setProofUploadSuccessMessage(
-        `✓ Proof & Bill Anchored! SHA-256 Hash (${result.record.sha256Hash.slice(0, 10)}...) verified unique. Attached to Tranche #${proofUploadTrancheId}.`
-      );
+      setProofUploadSuccessMessage(summaryText);
     }
   };
 
@@ -1478,9 +1623,10 @@ function ProjectsPageInner() {
   return (
     <div className="w-full bg-dot-pattern min-h-screen text-black pb-20">
       <div className="w-full px-4 sm:px-6 lg:px-8 pt-5 sm:pt-8 flex flex-col gap-6 sm:gap-8">
-        
-        {/* Header Section */}
-        <div className="flex flex-col gap-3">
+        {projectsViewMode === "DIRECTORY" && directoryScreen === "PROJECTS" && (
+          <>
+            {/* Header Section */}
+            <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between flex-wrap gap-3">
             <div className="inline-flex items-center gap-2 bg-charcoal text-white border-2 border-black px-3 py-1.5 rounded-lg shadow-brutal-sm w-fit max-w-full font-mono text-[10px] sm:text-xs font-bold uppercase">
               {activeRole === "DONOR" ? (
@@ -1646,11 +1792,7 @@ function ProjectsPageInner() {
             <button
               type="button"
               onClick={() => setProjectsViewMode("DIRECTORY")}
-              className={`btn-brutal text-xs font-heading font-black px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 cursor-pointer ${
-                projectsViewMode === "DIRECTORY"
-                  ? "bg-black text-white shadow-brutal-xs"
-                  : "bg-white text-black hover:bg-sage"
-              }`}
+              className="btn-brutal text-xs font-heading font-black px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 cursor-pointer bg-black text-white shadow-brutal-xs"
             >
               <FolderKanban className="w-4 h-4" />
               <span>PROJECTS &amp; TENDERS PORTAL</span>
@@ -1659,11 +1801,7 @@ function ProjectsPageInner() {
             <button
               type="button"
               onClick={() => setProjectsViewMode("TESTBED")}
-              className={`btn-brutal text-xs font-heading font-black px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 cursor-pointer ${
-                projectsViewMode === "TESTBED"
-                  ? "bg-primary text-black shadow-brutal-xs"
-                  : "bg-white text-black hover:bg-sage"
-              }`}
+              className="btn-brutal text-xs font-heading font-black px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 cursor-pointer bg-white text-black hover:bg-sage"
             >
               <Sliders className="w-4 h-4 text-black" />
               <span>TRANCHE &amp; MILESTONE DRIP SIMULATOR</span>
@@ -1675,11 +1813,7 @@ function ProjectsPageInner() {
             <button
               type="button"
               onClick={() => setProjectsViewMode("OCR_FLOW")}
-              className={`btn-brutal text-xs font-heading font-black px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 cursor-pointer ${
-                projectsViewMode === "OCR_FLOW"
-                  ? "bg-brutal-red text-white shadow-brutal-xs"
-                  : "bg-white text-black hover:bg-sage"
-              }`}
+              className="btn-brutal text-xs font-heading font-black px-4 py-2.5 rounded-lg border-2 border-black uppercase flex items-center gap-2 cursor-pointer bg-white text-black hover:bg-sage"
             >
               <ScanLine className="w-4 h-4" />
               <span>⚡ AUTOMATED OCR &amp; AUTO-FREEZE</span>
@@ -1690,144 +1824,14 @@ function ProjectsPageInner() {
           </div>
 
           <div className="text-[11px] font-mono text-black/70 font-bold px-2">
-            {projectsViewMode === "DIRECTORY" ? (
-              <span>Navigate Projects → Available Tenders → Payment</span>
-            ) : projectsViewMode === "TESTBED" ? (
-              <span>Simulating 4x 25% milestone work gating &amp; on-chain disbursements</span>
-            ) : (
-              <span>Simulating automated OCR work-verification and over-budget auto-freeze circuit breaker</span>
-            )}
+            <span>Navigate Projects → Available Tenders → Payment</span>
           </div>
         </div>
+          </>
+        )}
 
         {projectsViewMode === "DIRECTORY" ? (
           <>
-            {/* ── Directed Breadcrumb & Context Navigation Bar (No Numbered Steps) ── */}
-            <div id="tenders-directory" className="card-brutal p-3.5 sm:p-4 rounded-xl border-2 border-black bg-white shadow-brutal-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-3 font-mono text-xs">
-              <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setDirectoryScreen("PROJECTS")}
-                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
-                    directoryScreen === "PROJECTS"
-                      ? "bg-black text-white shadow-brutal-xs"
-                      : "bg-white text-black hover:bg-sage/40"
-                  }`}
-                >
-                  <Building2 className="w-3.5 h-3.5" />
-                  <span>PROJECTS</span>
-                </button>
-
-                <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
-
-                <button
-                  type="button"
-                  onClick={() => setDirectoryScreen("TENDERS")}
-                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
-                    directoryScreen === "TENDERS"
-                      ? "bg-black text-white shadow-brutal-xs"
-                      : "bg-white text-black hover:bg-sage/40"
-                  }`}
-                >
-                  <FileCode className="w-3.5 h-3.5" />
-                  <span>AVAILABLE TENDERS</span>
-                </button>
-
-                <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
-
-                <button
-                  type="button"
-                  onClick={() => setDirectoryScreen("TRANCHES")}
-                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
-                    directoryScreen === "TRANCHES"
-                      ? "bg-black text-white shadow-brutal-xs"
-                      : "bg-white text-black hover:bg-sage/40"
-                  }`}
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>TRANCHES &amp; FUNDS</span>
-                </button>
-
-                <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
-
-                <button
-                  type="button"
-                  onClick={() => setDirectoryScreen("MILESTONES")}
-                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
-                    directoryScreen === "MILESTONES"
-                      ? "bg-black text-white shadow-brutal-xs"
-                      : "bg-white text-black hover:bg-sage/40"
-                  }`}
-                >
-                  <Sliders className="w-3.5 h-3.5" />
-                  <span>MILESTONES</span>
-                </button>
-
-                <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
-
-                <button
-                  type="button"
-                  onClick={() => setDirectoryScreen("PROOF_UPLOAD")}
-                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
-                    directoryScreen === "PROOF_UPLOAD"
-                      ? "bg-black text-white shadow-brutal-xs"
-                      : "bg-white text-black hover:bg-sage/40"
-                  }`}
-                >
-                  <UploadCloud className="w-3.5 h-3.5" />
-                  <span>PROOF UPLOAD</span>
-                </button>
-
-                <ChevronRight className="w-4 h-4 text-black/40 shrink-0" />
-
-                <button
-                  type="button"
-                  onClick={() => setDirectoryScreen("PAYMENT")}
-                  className={`btn-brutal flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-black font-heading font-black text-xs uppercase transition-all cursor-pointer ${
-                    directoryScreen === "PAYMENT"
-                      ? "bg-primary text-black shadow-brutal-xs"
-                      : "bg-white text-black hover:bg-primary/30"
-                  }`}
-                >
-                  <Coins className="w-3.5 h-3.5" />
-                  <span>{isNgoView ? "NGO CLAIM / PAY" : "PAYMENT"}</span>
-                </button>
-              </div>
-
-              {/* Preserved Project & Tender Context Pill */}
-              <div className="flex flex-wrap items-center gap-2 self-end md:self-auto">
-                {activeProjectProgram && (
-                  <span className="bg-amber-100 text-amber-950 px-2.5 py-1 rounded-lg border border-black font-mono text-[10px] font-black uppercase">
-                    PROJECT: {activeProjectProgram.category}
-                  </span>
-                )}
-                {selectedFundingTender ? (
-                  <div className="flex items-center gap-2 bg-emerald-100 px-3 py-1 rounded-lg border border-emerald-700 font-mono text-[11px] font-bold text-emerald-950">
-                    <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-                    <span>BOUND: TENDER #{selectedFundingTender.tenderId}</span>
-                    <span className="text-emerald-900 font-normal">
-                      ({ethToInr(selectedFundingTender.remainingAmount)} REMAINING)
-                    </span>
-                  </div>
-                ) : (
-                  <span className="bg-neutral-100 text-black/70 px-2.5 py-1 rounded-lg border border-black/40 font-mono text-[10px] font-bold uppercase">
-                    NO TENDER BOUND YET
-                  </span>
-                )}
-                <Link
-                  href={
-                    selectedFundingTender
-                      ? `/flow-tracer?tender=${selectedFundingTender.tenderId}&tranche=${activeTrancheIndex + 1}`
-                      : "/flow-tracer"
-                  }
-                  className="btn-brutal px-2.5 py-1 rounded-lg border-2 border-black bg-charcoal hover:bg-black text-primary font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
-                >
-                  <Activity className="w-3 h-3" />
-                  <span>Trace Escrow Flow</span>
-                </Link>
-              </div>
-            </div>
-
             {/* ══════════════════════════════════════════════════════════════
                 SCREEN A: PROJECT PROGRAMS DIRECTORY
                ══════════════════════════════════════════════════════════════ */}
@@ -2039,7 +2043,7 @@ function ProjectsPageInner() {
                 SCREEN B: AVAILABLE TENDERS (SCOPED TO SELECTED PROJECT)
                ══════════════════════════════════════════════════════════════ */}
             {directoryScreen === "TENDERS" && (
-              <div className="card-brutal p-6 sm:p-8 rounded-2xl flex flex-col gap-6 border-2 border-black shadow-brutal-lg bg-white">
+              <div id="tenders-directory" className="card-brutal p-6 sm:p-8 rounded-2xl flex flex-col gap-6 border-2 border-black shadow-brutal-lg bg-white">
                 <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b-2 border-black">
                   <div className="flex items-center gap-3 flex-wrap">
                     <button
@@ -3613,7 +3617,20 @@ function ProjectsPageInner() {
                       {/* ══════════════════════════════════════════════════════════════
                           PROOF UPLOAD SCREEN (INTEGRITY GATE & HASH CHECK)
                          ══════════════════════════════════════════════════════════════ */}
-                      {directoryScreen === "PROOF_UPLOAD" && isNgoView && (
+                      {directoryScreen === "PROOF_UPLOAD" && inspectedProofReceipt && (
+                        <ForensicDocumentAuditor
+                          receipt={inspectedProofReceipt}
+                          activeScenario={
+                            inspectedProofReceipt.forensicStatus === "VERIFIED"
+                              ? "VALID_MILESTONE"
+                              : "ADVERSARIAL_FORGERY"
+                          }
+                          onBack={() => setInspectedProofReceipt(null)}
+                          backLabel="← Back to Proof Flow"
+                        />
+                      )}
+
+                      {directoryScreen === "PROOF_UPLOAD" && isNgoView && !inspectedProofReceipt && (
                         <div className="border-2 border-black rounded-xl p-5 sm:p-6 bg-white shadow-brutal flex flex-col gap-5 font-mono text-xs">
                         {/* Panel Header with Tab Navigation */}
                         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b-2 border-black">
@@ -3858,8 +3875,78 @@ function ProjectsPageInner() {
                               </div>
                             </div>
 
-                            {/* Feedback Notifications */}
-                            {proofUploadSuccessMessage && (
+                            {/* Plain-English Backend Forensic Verdict Card */}
+                            {proofForensicVerdict && (
+                              <ForensicVerdictCard
+                                status={proofForensicVerdict.status}
+                                badgeText={proofForensicVerdict.badgeText}
+                                summary={proofForensicVerdict.summary}
+                                invoiceNo={proofUploadBillRef}
+                                vendorName={
+                                  proofUploadVendorName ||
+                                  TENDER_VENDOR_ENTITIES[activeTargetTender.tenderId]?.name ||
+                                  "Vidarbha Certified Infrastructure Vendor"
+                                }
+                                amountInr={proofUploadClaimAmountInr}
+                                onInspectScan={() => setInspectedProofReceipt(proofForensicVerdict.receipt)}
+                                inspectButtonLabel="Inspect Forensic Scan →"
+                                extraActions={
+                                  <>
+                                    <Link
+                                      href={`/flow-tracer?tender=${activeTargetTender.tenderId}&tranche=${proofUploadTrancheId}&hash=${encodeURIComponent(proofUploadHash)}`}
+                                      className="btn-brutal px-2.5 py-1.5 rounded-lg border border-black bg-charcoal hover:bg-black text-primary font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
+                                    >
+                                      <Activity className="w-3 h-3" />
+                                      <span>{proofForensicVerdict.status === "TAMPERED" ? "Trace Hold" : "Trace Flow"}</span>
+                                    </Link>
+                                    <Link
+                                      href={`/transactions?hash=${encodeURIComponent(proofUploadHash)}`}
+                                      className="btn-brutal px-2.5 py-1.5 rounded-lg border border-black bg-white hover:bg-neutral-100 text-black font-heading font-black text-[10px] uppercase inline-flex items-center gap-1"
+                                    >
+                                      <Hash className="w-3 h-3" />
+                                      <span>{proofForensicVerdict.status === "TAMPERED" ? "Donor Alerts" : "Hash Log"}</span>
+                                    </Link>
+                                    {proofUploadErrorMessage && (() => {
+                                      const activeFreezeKey = `${activeTargetTender.tenderId}-${proofUploadTrancheId}`;
+                                      const freezeRec = ledger.blockedTranches[activeFreezeKey];
+                                      const appealRec = ledger.trancheAppeals?.[activeFreezeKey];
+                                      if (!freezeRec?.isFrozen && freezeRec?.status !== "FROZEN" && freezeRec?.status !== "BLOCKED" && freezeRec?.status !== "APPEAL_PENDING") {
+                                        return null;
+                                      }
+                                      if (appealRec?.status === "APPEAL_PENDING" || appealRec?.status === "PENDING_DONOR_REVIEW") {
+                                        return (
+                                          <span className={`px-2.5 py-1 rounded-lg border-2 font-heading font-black text-[10px] uppercase shrink-0 ${SEMANTIC_BADGE_CLASSES.APPEAL_REVIEW}`}>
+                                            📩 APPEAL SUBMITTED
+                                          </span>
+                                        );
+                                      }
+                                      return (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            openReportAppealModal({
+                                              tenderId: activeTargetTender.tenderId,
+                                              trancheId: proofUploadTrancheId,
+                                              frozenAmount: freezeRec.frozenAmount || proofUploadClaimAmountInr,
+                                              flaggedHash: freezeRec.flaggedHash || proofUploadHash,
+                                              invoiceNo: freezeRec.invoiceNo || proofUploadBillRef,
+                                              vendorName: proofUploadVendorName || activeTargetTender.winningVendor,
+                                            })
+                                          }
+                                          className={`btn-brutal px-3 py-1.5 rounded-lg border-2 font-heading font-black text-[10px] uppercase flex items-center gap-1 shadow-brutal-xs cursor-pointer shrink-0 ${SEMANTIC_BUTTON_CLASSES.APPEAL_REVIEW}`}
+                                        >
+                                          <Flag className="w-3 h-3" />
+                                          <span>REPORT</span>
+                                        </button>
+                                      );
+                                    })()}
+                                  </>
+                                }
+                              />
+                            )}
+
+                            {/* Feedback Notifications (fallback if verdict card not set) */}
+                            {!proofForensicVerdict && proofUploadSuccessMessage && (
                               <div className="p-3 rounded-lg bg-emerald-100 border-2 border-emerald-600 font-mono text-xs text-emerald-950 font-bold flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-2 min-w-0">
                                   <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
@@ -3883,7 +3970,7 @@ function ProjectsPageInner() {
                               </div>
                             )}
 
-                            {proofUploadErrorMessage && (
+                            {!proofForensicVerdict && proofUploadErrorMessage && (
                               <div className="p-3.5 rounded-xl bg-red-100 border-2 border-red-600 font-mono text-xs text-red-950 flex flex-col gap-2.5">
                                 <div className="flex items-start justify-between gap-2 flex-wrap">
                                   <div className="flex items-center gap-2 font-bold">
@@ -4023,21 +4110,42 @@ function ProjectsPageInner() {
                                       </div>
                                     </div>
 
-                                    <div className="p-2 rounded bg-neutral-100 flex items-center justify-between gap-2 text-[10px]">
+                                    <div className="p-2 rounded bg-neutral-100 flex flex-wrap items-center justify-between gap-2 text-[10px]">
                                       <span className="font-mono text-black truncate" title={proof.sha256Hash}>
                                         Hash: {proof.sha256Hash}
                                       </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (typeof navigator !== "undefined") {
-                                            navigator.clipboard.writeText(proof.sha256Hash);
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setInspectedProofReceipt(
+                                              buildProofReceipt({
+                                                id: proof.id,
+                                                vendorName: proof.vendorName,
+                                                invoiceNo: proof.billReference || proof.fileName,
+                                                amountInr: proof.claimedAmountInr,
+                                                sha256Hash: proof.sha256Hash,
+                                                forensicStatus: proof.status === "VERIFIED" ? "VERIFIED" : "TAMPERED",
+                                                isDuplicate: proof.status !== "VERIFIED",
+                                              })
+                                            )
                                           }
-                                        }}
-                                        className="text-[9px] font-bold uppercase underline hover:text-primary cursor-pointer shrink-0"
-                                      >
-                                        Copy
-                                      </button>
+                                          className="btn-brutal px-2.5 py-1 rounded border border-black bg-white hover:bg-primary text-black font-heading font-black text-[9px] uppercase cursor-pointer"
+                                        >
+                                          Inspect Forensic Scan →
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (typeof navigator !== "undefined") {
+                                              navigator.clipboard.writeText(proof.sha256Hash);
+                                            }
+                                          }}
+                                          className="text-[9px] font-bold uppercase underline hover:text-primary cursor-pointer shrink-0"
+                                        >
+                                          Copy
+                                        </button>
+                                      </div>
                                     </div>
                                   </div>
                                 ))}
@@ -4048,7 +4156,7 @@ function ProjectsPageInner() {
                     )}
 
                     {/* DONOR VIEW ON PROOF UPLOAD: CLEAN VERIFIED LOG + SECURITY ASSURANCE */}
-                    {directoryScreen === "PROOF_UPLOAD" && !isNgoView && (
+                    {directoryScreen === "PROOF_UPLOAD" && !isNgoView && !inspectedProofReceipt && (
                       <div className="flex flex-col gap-4">
                         <div className="p-4 rounded-xl border-2 border-black/30 bg-emerald-50/60 shadow-brutal-xs flex flex-wrap items-center justify-between gap-3 font-mono text-xs">
                           <div className="flex items-center gap-2.5">
@@ -4096,9 +4204,36 @@ function ProjectsPageInner() {
                                     {proof.vendorName} • {proof.sha256Hash}
                                   </span>
                                 </div>
-                                <span className="px-2 py-0.5 rounded border border-emerald-700 bg-emerald-100 text-emerald-950 font-black text-[10px] uppercase">
-                                  {formatInr(proof.claimedAmountInr)} · VERIFIED
-                                </span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span
+                                    className={`px-2 py-0.5 rounded border font-black text-[10px] uppercase ${
+                                      proof.status === "VERIFIED"
+                                        ? "border-emerald-700 bg-emerald-100 text-emerald-950"
+                                        : "border-red-700 bg-red-100 text-red-950"
+                                    }`}
+                                  >
+                                    {formatInr(proof.claimedAmountInr)} · {proof.status === "VERIFIED" ? "VERIFIED" : "BLOCKED"}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setInspectedProofReceipt(
+                                        buildProofReceipt({
+                                          id: proof.id,
+                                          vendorName: proof.vendorName,
+                                          invoiceNo: proof.billReference || proof.fileName,
+                                          amountInr: proof.claimedAmountInr,
+                                          sha256Hash: proof.sha256Hash,
+                                          forensicStatus: proof.status === "VERIFIED" ? "VERIFIED" : "TAMPERED",
+                                          isDuplicate: proof.status !== "VERIFIED",
+                                        })
+                                      )
+                                    }
+                                    className="btn-brutal px-2.5 py-1 rounded border border-black bg-white hover:bg-primary text-black font-heading font-black text-[10px] uppercase cursor-pointer"
+                                  >
+                                    Inspect Forensic Scan →
+                                  </button>
+                                </div>
                               </div>
                             ))}
                         </div>

@@ -18,6 +18,7 @@ import {
   FileText,
   ShieldCheck,
   ShieldAlert,
+  ArrowLeft,
 } from "lucide-react";
 
 export interface ForensicDocumentAuditorProps {
@@ -45,11 +46,15 @@ export interface ForensicDocumentAuditorProps {
     failureReason?: string | null;
   };
   activeScenario: string;
+  onBack?: () => void;
+  backLabel?: string;
 }
 
 export function ForensicDocumentAuditor({
   receipt,
   activeScenario,
+  onBack,
+  backLabel = "← Back",
 }: ForensicDocumentAuditorProps) {
   // View Modes: WIPE_COMPARISON | HEATMAP | RAW_INVOICE | DCT_GRID
   const [viewMode, setViewMode] = useState<
@@ -115,7 +120,17 @@ export function ForensicDocumentAuditor({
     <div className="window-brutal shadow-brutal-lg bg-white overflow-hidden flex flex-col">
       {/* ── Title Bar (Tactical Charcoal HUD) ── */}
       <div className="bg-[#171e19] px-4 py-3 border-b-2 border-black flex flex-wrap items-center justify-between gap-3 text-white">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="btn-brutal bg-white hover:bg-primary text-black font-heading font-black text-[11px] px-3 py-1 rounded-lg border-2 border-black uppercase inline-flex items-center gap-1 cursor-pointer mr-1"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>{backLabel.replace(/^←\s*/, "")}</span>
+            </button>
+          )}
           <span className="window-dot bg-[#ff5f56] border border-black" />
           <span className="window-dot bg-[#ffbd2e] border border-black" />
           <span className="window-dot bg-[#27c93f] border border-black" />
@@ -360,7 +375,9 @@ export function ForensicDocumentAuditor({
                     {receipt?.totalAmount}
                   </div>
                   <div className="text-[9px] text-black/60 font-bold">
-                    {activeScenario === "VALID_MILESTONE" ? "EVM RELEASE: 10.0 ETH" : "ESCROW: FROZEN"}
+                    {activeScenario === "VALID_MILESTONE"
+                      ? `APPROVED PAYOUT: ${receipt?.totalAmount || "₹1,20,000 INR"}`
+                      : "ESCROW: FROZEN (₹0 INR)"}
                   </div>
                 </div>
               </div>
@@ -723,9 +740,11 @@ export function ForensicDocumentAuditor({
           </div>
 
           <div className="card-brutal p-3 bg-white">
-            <div className="text-[10px] font-bold text-black/60 uppercase">ON-CHAIN ESCROW</div>
+            <div className="text-[10px] font-bold text-black/60 uppercase">ESCROW STATUS</div>
             <div className="font-heading font-black text-base mt-0.5 text-black">
-              {isTampered ? "AUTO-FROZEN (0 ETH)" : "RELEASED (10.0 ETH)"}
+              {isTampered
+                ? "AUTO-FROZEN (₹0 INR)"
+                : `RELEASED (${receipt?.totalAmount || "₹1,20,000 INR"})`}
             </div>
             <div
               className={`text-[9px] font-bold mt-1 ${
